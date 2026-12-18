@@ -1,0 +1,17 @@
+{
+  "name": "TinyScreen MG01",
+  "version": "4.7.0",
+  "new_install_prompt_erase": true,
+  "new_install_improv_wait_time": 0,
+  "builds": [
+    {
+      "chipFamily": "ESP8266",
+      "parts": [
+        {
+          "path": "TinyScreen-MG01.bin",
+          "offset": 0
+        }
+      ]
+    }
+  ]
+}

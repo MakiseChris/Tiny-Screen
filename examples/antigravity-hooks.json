@@ -1,0 +1,42 @@
+{
+  "tinyscreen-glance": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node \"/path/to/TinyScreen/notify_glance.js\" --antigravity-hook",
+        "timeout": 5
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "ask_question|update_focus|update_steps",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"/path/to/TinyScreen/notify_glance.js\" --antigravity-hook",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "run_command|edit_file|write_file|search_web|invoke_subagent|run_workflow",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"/path/to/TinyScreen/notify_glance.js\" --antigravity-hook",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node \"/path/to/TinyScreen/notify_glance.js\" --antigravity-hook",
+        "timeout": 5
+      }
+    ]
+  }
+}

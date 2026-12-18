@@ -1,0 +1,47 @@
+'use strict';
+const fs = require('node:fs');
+const {createCanvas} = require('@napi-rs/canvas');
+
+// Multi-resolution PNG icon for Explorer, the Start menu and the window.
+const sizes = [16, 24, 32, 48, 64, 128, 256];
+const header = Buffer.alloc(6 + sizes.length * 16);
+header.writeUInt16LE(1, 2);
+header.writeUInt16LE(sizes.length, 4);
+let offset = header.length;
+const images = sizes.map((size, i) => {
+  const canvas = createCanvas(size, size);
+  const ctx = canvas.getContext('2d');
+  ctx.scale(size / 64, size / 64);
+  const bg = ctx.createLinearGradient(8, 0, 55, 64);
+  bg.addColorStop(0, '#7871ff');
+  bg.addColorStop(1, '#4536cb');
+  ctx.fillStyle = bg;
+  ctx.beginPath();
+  ctx.roundRect(1, 1, 62, 62, 16);
+  ctx.fill();
+  ctx.strokeStyle = '#fff';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.roundRect(13, 14, 38, 36, 8);
+  ctx.stroke();
+  ctx.strokeStyle = '#86ffda';
+  ctx.lineJoin = ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(21, 33);
+  ctx.lineTo(26, 33);
+  ctx.lineTo(30, 25);
+  ctx.lineTo(35, 40);
+  ctx.lineTo(39, 32);
+  ctx.lineTo(43, 32);
+  ctx.stroke();
+  const png = canvas.toBuffer('image/png');
+  const pos = 6 + i * 16;
+  header[pos] = header[pos+1] = size % 256;
+  header.writeUInt16LE(1, pos+4);
+  header.writeUInt16LE(32, pos+6);
+  header.writeUInt32LE(png.length, pos+8);
+  header.writeUInt32LE(offset, pos+12);
+  offset += png.length;
+  return png;
+});
+fs.writeFileSync(__dirname + '/TinyScreen.ico', Buffer.concat([header, ...images]));

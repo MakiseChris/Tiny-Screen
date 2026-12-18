@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f7f8fb">
+<title>TinyScreen · 小屏设置</title>
+<link rel="stylesheet" href="/settings.css">
+<script defer src="/settings.js"></script>
+</head>
+<body>
+<header><div class="wrap">
+  <a href="/" class="brand"><i></i>TinyScreen</a>
+  <span class="divider"></span><span>设备设置</span>
+  <span class="connection" id="connection">正在连接</span>
+</div></header>
+<main class="wrap">
+  <aside>
+    <section class="sample">
+      <div class="stage"><div class="frame"><img id="preview" width="240" height="240" alt="小屏预览"></div></div>
+      <div class="caption"><button id="back" aria-label="上一页">‹</button><b id="title">时钟</b><button id="next" aria-label="下一页">›</button></div>
+      <div id="dots"></div>
+    </section>
+    <div class="info"><b>MG01</b><span>240 × 240</span></div>
+    <div class="info">设备 IP<span id="ip">—</span></div>
+    <div class="info">当前亮度<span id="light">—</span></div>
+    <p class="hint">预览只在此处显示。小屏收到任务后会立即暂停轮播，任务结束后自动恢复。</p>
+  </aside>
+  <article>
+    <nav aria-label="设置分类">
+      <button data-tab="pages" class="on">空闲轮播</button>
+      <button data-tab="display">亮度与提醒</button>
+      <button data-tab="wifi">Wi-Fi 与服务</button>
+    </nav>
+    <form id="settings">
+      <section id="pages">
+        <h1>空闲轮播</h1>
+        <h2 id="clockHeading">时钟与界面主题</h2>
+        <div class="card stylePicker" id="clockStyles" role="group" aria-labelledby="clockHeading"></div>
+        <p class="hint" id="clockHint">主题同时应用于轮播和任务页。极简点阵切页时圆点移动重组，复古掌机和终端监视淡出淡入并保留分割线。选择主题后，点击页面名称或状态文案预览。</p>
+        <h2>轮播顺序与时长</h2>
+        <p>点击名称预览画面，用箭头调整顺序。没有数据时自动跳过。</p>
+        <div class="card" id="playlist"></div>
+        <h2>天气城市</h2>
+        <div class="card field"><label for="city">城市或区县</label><input id="city" maxlength="32"></div>
+        <p class="hint">保存后获取当地天气，每 15 分钟更新。数据来自 <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo ↗</a></p>
+        <h2>剩余额度提醒</h2>
+        <div class="card" id="alerts"></div>
+        <p class="hint">Codex 优先使用会话记录。已配对小屏在线且 30 分钟未更新时，通过 Codex 客户端查询，失败后延长重试间隔。Antigravity 每 5 分钟读取一次。</p>
+      </section>
+      <section id="display" hidden>
+        <h1>屏幕亮度</h1>
+        <p>使用电脑的本地时间，夜间可自动调暗。</p>
+        <div class="card" id="brightness"></div>
+        <h2>任务提醒文案</h2>
+        <p>点击输入框预览标题，建议使用简短的中文或英文。</p>
+        <div class="card" id="phrases"></div>
+      </section>
+      <footer><button type="button" class="plain" id="reset">恢复默认值</button><button class="primary">保存显示设置</button></footer>
+    </form>
+    <section id="wifi" hidden>
+      <h1>Wi-Fi 与服务</h1>
+      <p><a href="/access.html">开启局域网共享、查看访问码和手机二维码 →</a></p>
+      <p>最多保存 5 组 2.4 GHz 网络。开机从上到下尝试连接，每组可以使用不同的服务地址。</p>
+      <div id="deviceNotice" role="status"></div>
+      <div class="card">
+        <strong>无线固件更新</strong>
+        <p id="otaInfo"></p>
+        <p class="hint">可直接安装本机固件，也可选择与本机配对的 .bin 文件（最大 1 MiB）。</p>
+        <div class="otaActions">
+          <button type="button" class="primary" id="ota" disabled>安装本机固件</button>
+          <input type="file" id="otaFile" accept=".bin" hidden>
+          <button type="button" id="otaPick">选择 .bin 文件</button>
+          <button type="button" id="otaReset" hidden>取消选择</button>
+        </div>
+        <div id="otaName" class="hint"></div>
+        <p id="otaResult" role="status"></p>
+      </div>
+      <form id="networks">
+        <div id="addresses"></div>
+        <div id="profiles"></div>
+        <button type="button" id="add">＋ 添加 Wi-Fi</button>
+        <p class="hint">保存后小屏会重启。若无法连接，按屏幕提示连接 TinyScreen 热点，打开 192.168.4.1 重新配网。</p>
+        <footer><button type="button" id="discard">撤销修改</button><button class="primary">保存到小屏</button></footer>
+      </form>
+    </section>
+  </article>
+</main>
+<div id="toast" role="status" hidden></div>
+</body></html>

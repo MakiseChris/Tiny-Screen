@@ -1,0 +1,41 @@
+{
+  "name": "tinyscreen-glance",
+  "version": "1.4.0",
+  "description": "Local AI agent dashboard for phones and MG01 ESP8266 displays",
+  "main": "server.js",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "start": "node server.js",
+    "desktop:build": "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File tools/Build-Desktop.ps1",
+    "desktop:test": "powershell.exe -NoProfile -STA -ExecutionPolicy RemoteSigned -File tools/Test-DesktopPackage.ps1",
+    "desktop:install": "npm run desktop:build && TinyScreen-Setup.exe",
+    "demo": "node notify_glance.js --demo",
+    "demo:scenes": "node tools/test-scenes.js",
+    "pairing:init": "node tools/pairing.js",
+    "firmware:build": "pio run -d firmware -e mg01 && node tools/firmware.js stage",
+    "firmware:verify": "node tools/firmware.js verify",
+    "test:release": "npm run firmware:verify && npm test",
+    "share:check": "node tools/check-source.js",
+    "test:native": "node tools/test-native.js"
+  },
+  "keywords": [
+    "ai-agent",
+    "codex",
+    "antigravity",
+    "dashboard",
+    "glance-box",
+    "websocket"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "1.2.1",
+    "esp-web-tools": "10.5.2",
+    "express": "^4.21.2",
+    "qrcode-terminal": "^0.12.0",
+    "ws": "^8.18.0"
+  },
+  "private": true
+}

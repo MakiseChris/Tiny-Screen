@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TinyScreen · 连接设备</title>
+<style>
+*{box-sizing:border-box}body{background:#f4f6fa;color:#181e31;font:15px/1.7 "Segoe UI",system-ui,sans-serif;margin:auto;padding:40px 20px;max-width:690px}
+header,.row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}header{justify-content:space-between}a{color:#474ad6;text-decoration:none}
+h1{margin:28px 0 0;letter-spacing:-1px}h2{font-size:18px;margin:0 0 10px}p{color:#535d72;margin:6px 0 16px}
+section{background:#fff;border:1px solid #dde1eb;border-radius:18px;padding:24px;margin:16px 0}
+button,select{font:inherit;border:1px solid #d3d9e5;padding:8px 16px;border-radius:10px;background:#fff;color:inherit}button{cursor:pointer;font-weight:600}button:disabled{opacity:.45}
+#apply{background:#484ce5;color:white;border-color:#484ce5}#off{color:#b02933}label{display:block;margin:12px 0}input{accent-color:#484ce5}
+code{display:block;overflow-wrap:anywhere;font:600 18px/1.7 Consolas,monospace;color:#292db4}#problem{color:#b02933}canvas{width:172px;height:172px;image-rendering:pixelated}
+</style>
+<header><strong>TinyScreen</strong><div class="row"><a href="/">看板</a><a href="/settings">设置</a><a href="/flash/">USB 烧录</a></div></header>
+<h1>连接手机或 MG01</h1>
+<p>默认仅本机可用。开启后，仅在选择的网卡上共享。设备需与电脑处于同一可信局域网。</p>
+<section>
+  <h2 id="state">正在读取…</h2>
+  <select id="ip" aria-label="电脑的局域网 IPv4 地址"></select>
+  <label><input type="checkbox" id="details"> 允许设备显示任务摘要，可能包含项目名和提示词</label>
+  <p>访问码允许查看状态、已启用的轮播内容和清除提醒。HTTP 传输未加密，请勿在公共网络使用。共享设置在重启后保留。</p>
+  <div class="row"><button id="apply" disabled>开启共享</button><button id="rotate" hidden>更换访问码</button><button id="off" hidden>关闭共享</button></div>
+  <div role="status" id="problem"></div>
+</section>
+<section id="guide" hidden>
+  <div class="row"><canvas id="qr" aria-label="手机连接二维码"></canvas>
+  <div><h2>手机扫码打开看板</h2><p>也可手动打开以下地址，再输入访问码。</p>
+  <code id="address"></code><code id="code"></code></div></div>
+  <h2>MG01 热点配网</h2>
+  <p>连接屏幕上的热点，打开 192.168.4.1，在 Configure WiFi 中填写家庭 Wi-Fi、上面的电脑地址（含端口）和 24 位访问码。</p>
+  <p>请勿分享二维码和访问码。更换或关闭后旧码失效，需重新扫码或配网。设备正在升级时请等它完成。</p>
+</section>
+<script>
+const el=id=>document.getElementById(id);
+async function show(){
+  const r=await fetch('/manage/access',{cache:'no-store'});
+  if(!r.ok)throw Error('请在运行 TinyScreen 的电脑打开此页');
+  const s=await r.json();
+  el('ip').replaceChildren(...s.addresses.map(ip=>new Option(ip,ip,false,ip===s.ip)));
+  el('details').checked=s.details;
+  el('state').textContent=s.ip?'共享已开启':'仅限本机';
+  el('apply').textContent=s.ip?'保存更改':'开启共享';
+  el('apply').disabled=!s.addresses.length;
+  el('problem').textContent=s.problem || (!s.addresses.length?'未找到可用的局域网 IPv4 地址，连接 Wi-Fi 后刷新。':'');
+  el('off').hidden=!(s.ip||s.problem);
+  el('guide').hidden=el('rotate').hidden=!s.ip;
+  if(!s.ip)return;
+  el('address').textContent=new URL(s.url).host;
+  el('code').textContent=s.code;
+  const q=el('qr'),n=s.qr.length+8;
+  q.width=q.height=n*6;
+  const c=q.getContext('2d');
+  c.fillStyle='white';c.fillRect(0,0,q.width,q.height);c.fillStyle='black';
+  s.qr.forEach((row,y)=>row.forEach((bit,x)=>{if(bit)c.fillRect(24+x*6,24+y*6,6,6)}));
+}
+function report(e){el('problem').textContent=e.message}
+for(const [id,action] of [['apply','enable'],['rotate','rotate'],['off','disable']]){
+  el(id).onclick=async()=>{
+    if(action!=='enable'&&!confirm('将断开所有共享设备，旧访问码将失效。继续吗？')) return;
+    try{
+      const res=await fetch('/manage/access',{method:'POST',headers:{'Content-Type':'application/json','X-TinyScreen':'settings'},
+        body:JSON.stringify({action,ip:el('ip').value,details:el('details').checked})});
+      await show();
+      if(!res.ok)throw Error(res.status===409?'设备忙，请稍后重试':'未能更新共享，请检查地址及端口');
+    }catch(e){report(e)}
+  };
+}
+show().catch(report);
+</script>
+</html>

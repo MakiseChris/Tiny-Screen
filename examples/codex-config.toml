@@ -1,0 +1,6 @@
+# 将以下内容添加到 ~/.codex/config.toml 顶部（顶层配置，不要放在 [xxx] 节下）
+# Windows 推荐（使用 node，本机开箱即用；路径使用正斜杠避免转义问题）：
+notify = ["node", "/path/to/TinyScreen/notify_glance.js"]
+
+# macOS / Linux 或使用 Python 3 的环境：
+# notify = ["python3", "/path/to/TinyScreen/notify_glance.py"]

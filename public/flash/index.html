@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TinyScreen · MG01 固件安装</title>
+  <script type="module" src="./tools/install-button.js"></script>
+  <style>
+    * { box-sizing: border-box }
+    body { margin: 0; background: #0b0d15; color: #f1f4ff; font: 15px/1.75 system-ui,"Microsoft YaHei",sans-serif }
+    main { max-width: 790px; margin: 5vh auto; padding: 20px 24px }
+    nav, .actions { display: flex; align-items: center; gap: 20px; flex-wrap: wrap }
+    nav { justify-content: space-between; margin-bottom: 38px }
+    nav strong { letter-spacing: .12em; font-size: 13px; color: #9de9d6 }
+    h1 { font-size: clamp(28px,5vw,40px); line-height: 1.25; margin: 0 0 8px }
+    h2 { margin: 0; font-size: 19px }
+    section { border-top: 1px solid #2d3243; padding: 22px 0 }
+    p { margin: 6px 0 14px; color: #b5bed6 }
+    img { width: 100%; display: block; margin: 26px 0; border-radius: 12px }
+    a { color: #b7c0ff; text-underline-offset: 4px }
+    button { padding: 12px 22px; border: 0; border-radius: 10px; background: #515ee5; color: white; font: inherit; font-weight: bold; cursor: pointer }
+    code { color: #abede2; font-size: 1em }
+    #address { font: bold 20px/1.6 monospace; color: #abede2; overflow-wrap: anywhere }
+    esp-web-install-button:not(:defined) { display: none }
+  </style>
+</head>
+<body>
+  <main>
+    <nav><strong>TINYSCREEN</strong><a href="/">打开状态看板</a></nav>
+    <h1>MG01 固件安装</h1>
+    <p>ESP8266 · ST7789 · 240 × 240　/　通用固件 v4.7.0</p>
+    <img src="./preview.png" width="732" style="height:auto" alt="Pulse 九种仪表和任务画面">
+    <section>
+      <h2>1　用 USB 数据线连接小屏</h2>
+      <p id="imageCheck">正在检查通用镜像…</p>
+      <p>请确认是 MG01 同款接线和 4 MB 闪存。烧录会覆盖原固件，若需保留请先备份。用电脑端 Chrome 或 Edge 选择对应的 CH340 串口，写入期间保持连接。</p>
+      <div class="actions" id="installer" hidden style="display:none">
+        <esp-web-install-button manifest="./manifest.json">
+          <button slot="activate">连接并安装</button>
+          <span slot="unsupported">请使用支持串口的桌面版 Chrome 或 Edge。</span>
+          <span slot="not-allowed">请在运行服务的电脑上用 localhost 打开此页。</span>
+        </esp-web-install-button>
+        <a href="./TinyScreen-MG01.bin" download>下载 .bin 固件</a>
+      </div>
+    </section>
+    <section>
+      <h2>2　连接 2.4 GHz Wi-Fi</h2>
+      <p>用手机连接屏幕上显示的 <code>TinyScreen-…</code> 热点，输入屏幕上的 Key。浏览器打开 <code>http://192.168.4.1</code>，选择 Configure WiFi，填写家里的 Wi-Fi 和密码。</p>
+      <p>先在电脑上<a href="/access.html" target="_blank" rel="noreferrer">开启局域网共享</a>。把该页的地址和 24 位访问码分别填入 TinyScreen PC 和 TinyScreen access code，然后保存。</p>
+      <div id="address">开启共享后，这里会显示电脑地址。</div>
+    </section>
+    <section>
+      <h2>3　设置轮播与验证钩子状态</h2>
+      <p>在服务电脑打开<a href="/settings">小屏设置</a>调整轮播与亮度。通用固件通过设备热点配网，小屏配对后可在设置页管理多组 Wi-Fi。</p>
+      <p>保持这台电脑上的服务运行。新开终端，在项目目录执行 <code>npm run demo</code> 即可轮播测试。演示会暂时覆盖当前状态。需要手动清除提醒时，点击<a href="/">网页看板</a>。</p>
+    </section>
+  </main>
+  <script>
+    fetch('./TinyScreen-MG01.bin',{method:'HEAD',cache:'no-store'}).then(r=>{
+      if(!r.ok)throw Error();
+      document.getElementById('installer').hidden=false;
+      document.getElementById('installer').style.display='flex';
+      document.getElementById('imageCheck').textContent='通用版已就绪。旧固件升级后需补填访问码。';
+    }).catch(()=>{document.getElementById('imageCheck').textContent='缺少通用镜像。请安装 PlatformIO 并运行 npm run firmware:build，然后刷新。';});
+    async function showAddress() {
+      const field=document.getElementById('address');
+      try {
+        const res=await fetch('./address.json',{cache:'no-store'});
+        if(!res.ok)throw Error();
+        const data=await res.json();
+        field.textContent=data.addresses[0]||'请先在电脑上开启共享';
+      } catch {field.textContent='请到连接设备页查看地址';}
+    }
+    showAddress();
+    window.addEventListener('focus',showAddress);
+  </script>
+</body>
+</html>

@@ -1,0 +1,1079 @@
+/* ============================================================
+   TinyScreen · Glance Box 1 Inspired Agent Monitor
+   Peripheral-vision legibility + Distinct Codex/Antigravity themes
+   ============================================================ */
+
+:root {
+  /* Core font stack: crisp geometric sans-serif (100% offline-safe) */
+  --font-display: 'SF Pro Display', 'Inter', 'Helvetica Neue', -apple-system, BlinkMacSystemFont,
+    'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+
+  /* Safe-area aware outer padding */
+  --pad-top: max(clamp(18px, 6.5vmin, 48px), env(safe-area-inset-top));
+  --pad-right: max(clamp(18px, 6.5vmin, 48px), env(safe-area-inset-right));
+  --pad-bottom: max(clamp(18px, 6.5vmin, 48px), env(safe-area-inset-bottom));
+  --pad-left: max(clamp(18px, 6.5vmin, 48px), env(safe-area-inset-left));
+
+  /* === Agent & State Theme Tokens (easily customizable) === */
+  /* Idle (Pure OLED Black) */
+  --bg-idle: #000000;
+  --fg-idle-hero: #5c6370;
+  --fg-idle-clock: #8a92a0;
+  --idle-pill-bg: #0c1015;
+  --idle-pill-border: #1b232e;
+  --idle-pill-fg: #4fd1b5;
+
+  /* Working · Codex (Luminous Indigo-Violet Gradient + Periwinkle Breathing) */
+  --bg-working-codex: #171d4d;
+  --bg-gradient-working-codex:
+    radial-gradient(ellipse 68% 58% at 14% 20%, rgba(108, 124, 255, 0.44) 0%, rgba(108, 124, 255, 0.14) 50%, transparent 75%),
+    radial-gradient(ellipse 65% 58% at 88% 84%, rgba(146, 98, 255, 0.42) 0%, rgba(146, 98, 255, 0.14) 48%, transparent 74%),
+    linear-gradient(135deg, #26308a 0%, #181e58 50%, #0f1338 100%);
+  --glow-working-codex: rgba(132, 146, 255, 0.4);
+  --glow-working-codex-secondary: rgba(162, 114, 255, 0.28);
+  --accent-codex: #d0d8ff;
+  --pill-working-codex-bg: rgba(14, 18, 48, 0.68);
+  --pill-working-codex-border: rgba(168, 179, 255, 0.52);
+  --pill-working-codex-fg: #e2e7ff;
+
+  /* Working · Antigravity (Midnight Navy + Mint-Cyan Breathing) */
+  --bg-working-antigravity: #061329;
+  --glow-working-antigravity: rgba(34, 229, 184, 0.24);
+  --accent-antigravity: #22e5b8;
+  --pill-working-antigravity-bg: #15e6b6;
+  --pill-working-antigravity-border: rgba(34, 229, 184, 0.85);
+  --pill-working-antigravity-fg: #051c17;
+
+  /* Working · Other/Default */
+  --bg-working-default: #0e1420;
+  --glow-working-default: rgba(96, 165, 250, 0.22);
+  --accent-default: #60a5fa;
+
+  /* Your Turn · Codex (OpenAI Codex Signature Indigo, Eye-Friendly) */
+  --bg-turn-codex: #4f5ce0;
+  --fg-turn-codex: #ffffff;
+
+  /* Your Turn · Antigravity (Electric Orbital Mint-Cyan) */
+  --bg-turn-antigravity: #1ee6b8;
+  --fg-turn-antigravity: #071915;
+
+  /* Your Turn · Other/Default (Signal Amber-Gold) */
+  --bg-turn-default: #ffc400;
+  --fg-turn-default: #111111;
+
+  /* Error (High-Saturation Signal Crimson Red) */
+  --bg-error: #e01e26;
+  --fg-error: #ffffff;
+
+  /* Active dynamic defaults */
+  --bg: var(--bg-idle);
+  --fg: #ffffff;
+  --fg-muted: rgba(255, 255, 255, 0.72);
+  --accent: var(--idle-pill-fg);
+  --glow: transparent;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: #000000;
+  font-family: var(--font-display);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+}
+
+/* ============================================================
+   Screen Root & Theme Matrix
+   ============================================================ */
+
+.screen {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  background-color: var(--bg);
+  color: var(--fg);
+  transition: background-color 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 240ms ease;
+  outline: none;
+}
+
+.screen::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: var(--bg-gradient-working-codex);
+  opacity: 0;
+  transition: opacity 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.screen[data-state='your_turn'],
+.screen[data-state='error'] {
+  cursor: pointer;
+}
+
+/* --- State: IDLE --- */
+.screen[data-state='idle'] {
+  --bg: var(--bg-idle);
+  --fg: var(--fg-idle-hero);
+  --fg-muted: rgba(138, 146, 160, 0.7);
+  --accent: var(--idle-pill-fg);
+  --glow: transparent;
+}
+
+/* --- State: WORKING (per-agent background) --- */
+.screen[data-state='working'] {
+  --bg: var(--bg-working-default);
+  --fg: #f1f5f9;
+  --fg-muted: rgba(241, 245, 249, 0.7);
+  --accent: var(--accent-default);
+  --glow: var(--glow-working-default);
+}
+
+.screen[data-state='working'][data-agent='codex'] {
+  --bg: var(--bg-working-codex);
+  --fg: #f3f5ff;
+  --fg-muted: rgba(235, 240, 255, 0.82);
+  --accent: var(--accent-codex);
+  --glow: var(--glow-working-codex);
+}
+
+.screen[data-state='working'][data-agent='codex']::before {
+  opacity: 1;
+}
+
+.screen[data-state='working'][data-agent='antigravity'] {
+  --bg: var(--bg-working-antigravity);
+  --fg: #f0fdfa;
+  --fg-muted: rgba(204, 251, 241, 0.76);
+  --accent: var(--accent-antigravity);
+  --glow: var(--glow-working-antigravity);
+}
+
+/* --- State: YOUR TURN (per-agent high-saturation background) --- */
+.screen[data-state='your_turn'] {
+  --bg: var(--bg-turn-default);
+  --fg: var(--fg-turn-default);
+  --fg-muted: rgba(17, 17, 17, 0.72);
+  --accent: var(--fg-turn-default);
+  --glow: transparent;
+}
+
+.screen[data-state='your_turn'][data-agent='codex'] {
+  --bg: var(--bg-turn-codex);
+  --fg: var(--fg-turn-codex);
+  --fg-muted: rgba(255, 255, 255, 0.8);
+  --accent: var(--fg-turn-codex);
+}
+
+.screen[data-state='your_turn'][data-agent='antigravity'] {
+  --bg: var(--bg-turn-antigravity);
+  --fg: var(--fg-turn-antigravity);
+  --fg-muted: rgba(7, 25, 21, 0.74);
+  --accent: var(--fg-turn-antigravity);
+}
+
+/* --- State: ERROR --- */
+.screen[data-state='error'] {
+  --bg: var(--bg-error);
+  --fg: var(--fg-error);
+  --fg-muted: rgba(255, 255, 255, 0.82);
+  --accent: #ffffff;
+  --glow: transparent;
+}
+
+/* ============================================================
+   Ambient Breathing Layer (Working State)
+   ============================================================ */
+
+.ambient-layer {
+  position: absolute;
+  inset: -25%;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    ellipse 70% 60% at 24% 48%,
+    var(--glow) 0%,
+    transparent 70%
+  );
+  transition: opacity 500ms ease;
+}
+
+.screen[data-state='working'] .ambient-layer {
+  opacity: 1;
+  animation: ambient-breathe 3.6s ease-in-out infinite;
+}
+
+.screen[data-state='working'][data-agent='codex'] .ambient-layer {
+  background:
+    radial-gradient(
+      ellipse 56% 52% at 35% 42%,
+      var(--glow) 0%,
+      rgba(132, 146, 255, 0.14) 46%,
+      transparent 72%
+    ),
+    radial-gradient(
+      ellipse 46% 44% at 74% 72%,
+      var(--glow-working-codex-secondary) 0%,
+      transparent 70%
+    );
+  animation-name: ambient-breathe-codex;
+}
+
+@keyframes ambient-breathe {
+  0%,
+  100% {
+    opacity: 0.48;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes ambient-breathe-codex {
+  0%,
+  100% {
+    opacity: 0.62;
+    transform: scale(0.97);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}
+
+/* Attention pop when entering your_turn / error */
+.screen.state-flash {
+  animation: alert-pop 520ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes alert-pop {
+  0% {
+    filter: brightness(1.28);
+  }
+  100% {
+    filter: brightness(1);
+  }
+}
+
+.screen.tap-feedback .canvas {
+  transform: scale(0.985);
+  opacity: 0.85;
+}
+
+/* ============================================================
+   Main Canvas Layout (Swiss Left-Aligned 3-Zone Card)
+   ============================================================ */
+
+.canvas {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  padding: var(--pad-top) var(--pad-right) var(--pad-bottom) var(--pad-left);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: clamp(12px, 3vmin, 28px);
+  transition: transform 140ms ease, opacity 140ms ease;
+}
+
+/* Subtle OLED anti-burn-in drift in idle state */
+.screen[data-state='idle'] .canvas {
+  animation: oled-drift 120s ease-in-out infinite;
+}
+
+@keyframes oled-drift {
+  0%,
+  100% {
+    transform: translate3d(0px, 0px, 0);
+  }
+  25% {
+    transform: translate3d(5px, 4px, 0);
+  }
+  50% {
+    transform: translate3d(-4px, 6px, 0);
+  }
+  75% {
+    transform: translate3d(-5px, -3px, 0);
+  }
+}
+
+/* ============================================================
+   Top Header Row
+   ============================================================ */
+
+.top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: clamp(28px, 6vmin, 48px);
+}
+
+.top-left {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.agent-lockup {
+  display: inline-flex;
+  align-items: center;
+  gap: clamp(8px, 2.2vmin, 14px);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.agent-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: clamp(22px, 5.2vmin, 38px);
+  height: clamp(22px, 5.2vmin, 38px);
+  flex-shrink: 0;
+  color: var(--fg);
+}
+
+.agent-icon svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.agent-name {
+  min-width: 0;
+  font-size: clamp(1.05rem, 4.4vmin, 2rem);
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  line-height: 1;
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Done vs Approval badge beside Agent name in your_turn */
+.turn-badge {
+  display: none;
+  align-items: center;
+  gap: 0.35em;
+  padding: 0.24em 0.62em;
+  border-radius: 999px;
+  font-size: clamp(0.72rem, 2.5vmin, 1.05rem);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1.1;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.screen[data-state='your_turn'] .turn-badge:not(:empty) {
+  display: inline-flex;
+}
+
+.screen[data-state='your_turn'][data-reason='done'] .turn-badge {
+  background: rgba(0, 0, 0, 0.16);
+  border: 1px solid currentColor;
+  color: var(--fg);
+  opacity: 0.88;
+}
+
+.screen[data-state='your_turn'][data-agent='antigravity'][data-reason='done'] .turn-badge {
+  background: rgba(7, 25, 21, 0.12);
+}
+
+.screen[data-state='your_turn'][data-reason='approval'] .turn-badge {
+  background: var(--fg);
+  color: var(--bg);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.18);
+}
+
+.screen[data-state='your_turn'][data-reason='approval'] .turn-badge::before {
+  content: '';
+  width: 0.48em;
+  height: 0.48em;
+  border-radius: 50%;
+  background: currentColor;
+  animation: dot-pulse 1.2s ease-in-out infinite;
+}
+
+/* Error state: subtle pill framing around the agent label for clarity */
+.screen[data-state='error'] .agent-lockup {
+  padding: 0.25em 0.65em 0.25em 0.5em;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.22);
+}
+
+.screen[data-state='working'] .agent-icon {
+  color: var(--accent);
+}
+
+.screen[data-state='working'] .agent-name {
+  color: var(--fg-muted);
+}
+
+/* Idle mode mirrors Photo 2: clock sits flush top-left */
+.idle-clock {
+  display: none;
+  font-size: clamp(1.35rem, 5.2vmin, 2.4rem);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  color: var(--fg-idle-clock);
+  line-height: 1;
+}
+
+.screen[data-state='idle'] .agent-lockup {
+  display: none;
+}
+
+.screen[data-state='idle'] .idle-clock {
+  display: inline-block;
+}
+
+.screen[data-state='idle'] .top-clock {
+  display: none;
+}
+
+/* Top-Right: Clock + Compact Controls */
+.top-right {
+  display: flex;
+  align-items: center;
+  gap: clamp(8px, 2vmin, 16px);
+  flex-shrink: 0;
+}
+
+.top-clock {
+  font-size: clamp(1.05rem, 4.4vmin, 2rem);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+  line-height: 1;
+  color: var(--fg);
+  opacity: 0.9;
+}
+
+.controls {
+  display: inline-flex;
+  align-items: center;
+  gap: clamp(4px, 1.2vmin, 8px);
+}
+
+.icon-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--fg);
+  width: clamp(34px, 6.8vmin, 44px);
+  height: clamp(34px, 6.8vmin, 44px);
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0.72;
+  transition: opacity 160ms ease, background-color 160ms ease, border-color 160ms ease, transform 120ms ease;
+}
+
+.screen[data-state='idle'] .icon-btn {
+  color: var(--fg-idle-clock);
+  opacity: 0.88;
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.icon-btn:hover,
+.icon-btn:focus-visible {
+  opacity: 1;
+  background: rgba(128, 128, 128, 0.22);
+}
+
+.screen[data-state='idle'] .icon-btn:hover,
+.screen[data-state='idle'] .icon-btn:focus-visible {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+.icon-btn:active {
+  transform: scale(0.92);
+}
+
+.icon-btn[aria-pressed='true'] {
+  opacity: 0.96;
+}
+
+.screen[data-state='idle'] .icon-btn[aria-pressed='true'] {
+  color: var(--idle-pill-fg);
+  border-color: rgba(79, 209, 181, 0.45);
+  background: rgba(79, 209, 181, 0.12);
+}
+
+.icon-svg {
+  width: clamp(17px, 3.6vmin, 22px);
+  height: clamp(17px, 3.6vmin, 22px);
+}
+
+/* Toggle SVG pairs */
+#btn-sound .icon-sound {
+  display: none;
+}
+#btn-sound[aria-pressed='true'] .icon-muted {
+  display: none;
+}
+#btn-sound[aria-pressed='true'] .icon-sound {
+  display: block;
+}
+
+#btn-fullscreen .icon-exit-fs {
+  display: none;
+}
+#btn-fullscreen[aria-pressed='true'] .icon-enter-fs {
+  display: none;
+}
+#btn-fullscreen[aria-pressed='true'] .icon-exit-fs {
+  display: block;
+}
+
+/* ============================================================
+   Center Hero (Glance Box Giant Left-Aligned Stacked Type)
+   ============================================================ */
+
+.hero {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  min-height: 0;
+  width: 100%;
+}
+
+.hero-title {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  font-weight: 700;
+  line-height: 0.9;
+  letter-spacing: -0.045em;
+  color: var(--fg);
+  font-size: clamp(3.4rem, 19.5vmin, 11.5rem);
+}
+
+.hero-line {
+  display: block;
+  max-width: 100%;
+  white-space: nowrap;
+  padding-bottom: 0.14em;
+  margin-bottom: -0.14em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hero-line:empty {
+  display: none;
+}
+
+/* Working state: slightly tighter sizing for longer names like ANTIGRAVITY */
+.screen[data-state='working'] .hero-title {
+  font-size: clamp(2.4rem, 14vmin, 8.2rem);
+  line-height: 1.02;
+  letter-spacing: -0.035em;
+}
+
+.screen[data-state='working'] .hero-line-1 {
+  color: var(--fg);
+}
+
+.screen[data-state='working'] .hero-line-2 {
+  color: var(--accent);
+  animation: text-breathe 2.6s ease-in-out infinite;
+}
+
+.screen[data-state='working'][data-agent='codex'] .hero-line-2 {
+  animation-name: text-breathe-codex;
+}
+
+@keyframes text-breathe {
+  0%,
+  100% {
+    opacity: 0.52;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes text-breathe-codex {
+  0%,
+  100% {
+    opacity: 0.65;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* Idle state: clean bold lowercase stacked "all / quiet." */
+.screen[data-state='idle'] .hero-title {
+  font-size: clamp(3.4rem, 19.5vmin, 10.2rem);
+  line-height: 0.96;
+  color: var(--fg-idle-hero);
+}
+
+#settings-link[hidden] { display:none; }
+/* Action and completion titles */
+.screen[data-state='your_turn'] .hero-title {
+  font-size: clamp(4.6rem, 26vmin, 13.2rem);
+  line-height: 0.94;
+  letter-spacing: -0.045em;
+}
+
+.screen[data-state='your_turn'] .hero-line,
+.screen[data-state='idle'] .hero-line,
+.screen[data-state='error'] .hero-line {
+  overflow: visible;
+}
+
+/* Error title and detail */
+.screen[data-state='error'] .hero-title {
+  font-size: clamp(3.2rem, 18.5vmin, 10.5rem);
+  line-height: 0.92;
+  letter-spacing: -0.03em;
+}
+
+.hero-detail {
+  margin-top: clamp(12px, 3vmin, 24px);
+  max-width: 96%;
+  font-size: clamp(1.05rem, 4vmin, 2rem);
+  font-weight: 500;
+  line-height: 1.32;
+  color: var(--fg-muted);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+}
+
+.hero-detail:empty {
+  display: none;
+}
+
+/* ============================================================
+   Bottom Bar (Status Pill in Idle/Working · Clean Task in Turn/Error)
+   ============================================================ */
+
+.bottom-bar {
+  width: 100%;
+  min-height: clamp(34px, 8vmin, 62px);
+  display: flex;
+  align-items: center;
+}
+
+/* --- Glance Box Bottom Status Pill (Photo 2 style) --- */
+.status-pill {
+  display: none;
+  width: 100%;
+  align-items: center;
+  gap: clamp(10px, 2.4vmin, 16px);
+  padding: clamp(10px, 2.6vmin, 18px) clamp(14px, 3.4vmin, 24px);
+  border-radius: clamp(12px, 2.8vmin, 18px);
+  min-width: 0;
+  transition: background-color 280ms ease, border-color 280ms ease, color 280ms ease;
+}
+
+.screen[data-state='idle'] .status-pill,
+.screen[data-state='working'] .status-pill {
+  display: flex;
+}
+
+/* Idle pill: dark, OLED-safe, restrained mint accent */
+.screen[data-state='idle'] .status-pill {
+  background: var(--idle-pill-bg);
+  border: 1px solid var(--idle-pill-border);
+  color: var(--idle-pill-fg);
+}
+
+/* Working · Codex pill: translucent frosted indigo frame */
+.screen[data-state='working'][data-agent='codex'] .status-pill {
+  background: var(--pill-working-codex-bg);
+  border: 1px solid var(--pill-working-codex-border);
+  color: var(--pill-working-codex-fg);
+  box-shadow: 0 4px 24px rgba(10, 14, 42, 0.3);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+
+/* Working · Antigravity pill: luminous mint-cyan strip echoing Photo 2! */
+.screen[data-state='working'][data-agent='antigravity'] .status-pill {
+  background: var(--pill-working-antigravity-bg);
+  border: 1px solid var(--pill-working-antigravity-border);
+  color: var(--pill-working-antigravity-fg);
+  box-shadow: 0 0 28px rgba(34, 229, 184, 0.32);
+}
+
+/* Working · Default pill */
+.screen[data-state='working']:not([data-agent='codex']):not([data-agent='antigravity']) .status-pill {
+  background: rgba(96, 165, 250, 0.14);
+  border: 1px solid rgba(96, 165, 250, 0.38);
+  color: #93c5fd;
+}
+
+.pill-dot {
+  width: clamp(9px, 2.2vmin, 13px);
+  height: clamp(9px, 2.2vmin, 13px);
+  border-radius: 50%;
+  background-color: currentColor;
+  flex-shrink: 0;
+  opacity: 0.7;
+}
+
+.screen[data-state='working'] .pill-dot {
+  animation: dot-pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes dot-pulse {
+  0%,
+  100% {
+    transform: scale(0.8);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.22);
+    opacity: 1;
+  }
+}
+
+.pill-icon {
+  display: none;
+  width: clamp(18px, 4.2vmin, 28px);
+  height: clamp(18px, 4.2vmin, 28px);
+  flex-shrink: 0;
+}
+
+.pill-icon svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.screen[data-state='idle'] .pill-dot {
+  display: none;
+}
+
+.screen[data-state='idle'] .pill-icon {
+  display: inline-flex;
+  opacity: 0.72;
+}
+
+.scroll-viewport {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+}
+
+.scroll-viewport.is-overflowing {
+  -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 20px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 20px), transparent 100%);
+}
+
+.scroll-viewport.step-enter {
+  animation: step-swap-in 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes step-swap-in {
+  0% {
+    opacity: 0.25;
+    transform: translate3d(0, 32%, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.pill-text {
+  display: inline-block;
+  font-size: clamp(1.05rem, 4.2vmin, 1.95rem);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 1.2;
+  white-space: nowrap;
+  will-change: transform;
+}
+
+.screen[data-state='idle'] .pill-text {
+  letter-spacing: 0.12em;
+  font-weight: 600;
+  opacity: 0.78;
+}
+
+/* --- Clean Left-Aligned Task Footer (Photo 1 style, used in your_turn & error) --- */
+.task-footer {
+  display: none;
+  width: 100%;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  min-width: 0;
+}
+
+.screen[data-state='your_turn'] .task-footer,
+.screen[data-state='error'] .task-footer {
+  display: flex;
+}
+
+.task-text {
+  display: inline-block;
+  font-size: clamp(1.15rem, 4.8vmin, 2.3rem);
+  font-weight: 400;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+  color: var(--fg);
+  white-space: nowrap;
+  will-change: transform;
+}
+
+.is-scrolling {
+  animation: step-marquee var(--scroll-duration, 7s) ease-in-out infinite;
+}
+
+@keyframes step-marquee {
+  0%,
+  18% {
+    transform: translate3d(0, 0, 0);
+  }
+  48%,
+  68% {
+    transform: translate3d(var(--scroll-dist, 0px), 0, 0);
+  }
+  92%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.dismiss-hint {
+  font-size: clamp(0.72rem, 2.2vmin, 0.95rem);
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--fg);
+  opacity: 0.42;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* ============================================================
+   Corner Connection & WakeLock Micro-Indicators
+   ============================================================ */
+
+.corner-status {
+  position: fixed;
+  right: max(10px, env(safe-area-inset-right));
+  bottom: max(10px, env(safe-area-inset-bottom));
+  z-index: 10;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.ws-dot,
+.wakelock-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  transition: background-color 250ms ease, opacity 250ms ease;
+}
+
+.wakelock-dot {
+  display: none;
+  background-color: rgba(255, 255, 255, 0.45);
+  opacity: 0.35;
+}
+
+.wakelock-dot.active {
+  display: block;
+  background-color: #38bdf8;
+  opacity: 0.45;
+}
+
+.screen[data-state='idle'] .wakelock-dot.active {
+  opacity: 0.18;
+}
+
+.ws-dot[data-status='connected'] {
+  background-color: #22c55e;
+  opacity: 0.65;
+}
+
+.screen[data-state='idle'] .ws-dot[data-status='connected'] {
+  opacity: 0.25;
+}
+
+.screen[data-state='your_turn'][data-agent='antigravity'] .ws-dot[data-status='connected'] {
+  background-color: #071915;
+  opacity: 0.45;
+}
+
+.ws-dot[data-status='connecting'],
+.ws-dot[data-status='reconnecting'] {
+  background-color: #facc15;
+  opacity: 0.95;
+  animation: dot-pulse 1.1s ease-in-out infinite;
+}
+
+.ws-dot[data-status='disconnected'] {
+  background-color: #ef4444;
+  opacity: 0.95;
+}
+
+/* ============================================================
+   Transient Toast
+   ============================================================ */
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--pad-bottom) + clamp(64px, 12vmin, 92px));
+  transform: translate(-50%, 10px);
+  z-index: 20;
+  max-width: min(90vw, 420px);
+  padding: 10px 16px;
+  border-radius: 12px;
+  background: rgba(15, 18, 24, 0.92);
+  color: #f8fafc;
+  font-size: 0.88rem;
+  font-weight: 500;
+  text-align: center;
+  pointer-events: none;
+  opacity: 0;
+  backdrop-filter: blur(8px);
+  transition: opacity 220ms ease, transform 220ms ease;
+}
+
+.toast.visible {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+/* ============================================================
+   Responsive: Landscape Phone / Wide Desk Stand Mode
+   ============================================================ */
+
+@media (orientation: landscape) and (max-height: 560px) {
+  :root {
+    --pad-top: max(clamp(14px, 4.5vh, 28px), env(safe-area-inset-top));
+    --pad-bottom: max(clamp(14px, 4.5vh, 28px), env(safe-area-inset-bottom));
+    --pad-left: max(clamp(24px, 5vw, 56px), env(safe-area-inset-left));
+    --pad-right: max(clamp(24px, 5vw, 56px), env(safe-area-inset-right));
+  }
+
+  .canvas {
+    gap: clamp(8px, 2vh, 16px);
+  }
+
+  .screen[data-state='your_turn'] .hero-title {
+    font-size: clamp(3rem, 25vh, 7.6rem);
+    line-height: 0.88;
+  }
+
+  .screen[data-state='idle'] .hero-title {
+    font-size: clamp(2.8rem, 21vh, 6.4rem);
+  }
+
+  .screen[data-state='working'] .hero-title {
+    font-size: clamp(2.2rem, 18vh, 5.4rem);
+  }
+
+  .screen[data-state='error'] .hero-title {
+    font-size: clamp(2.6rem, 20vh, 6rem);
+  }
+
+  .hero-detail {
+    margin-top: 8px;
+    font-size: clamp(0.95rem, 4.4vh, 1.45rem);
+    -webkit-line-clamp: 2;
+  }
+
+  .status-pill {
+    padding: clamp(8px, 2.2vh, 14px) clamp(14px, 3vw, 22px);
+  }
+
+  .pill-text,
+  .task-text {
+    font-size: clamp(1rem, 5vh, 1.65rem);
+  }
+
+  .agent-name,
+  .top-clock,
+  .idle-clock {
+    font-size: clamp(0.95rem, 4.8vh, 1.45rem);
+  }
+}
+
+/* Ultra-narrow portrait phones (e.g., iPhone SE 320px-375px) */
+@media (orientation: portrait) and (max-width: 390px) {
+  .screen[data-state='working'] .hero-title {
+    font-size: clamp(2.05rem, 11.5vw, 3.2rem);
+  }
+
+  .screen[data-state='your_turn'] .hero-title {
+    font-size: clamp(4.2rem, 26vw, 6.8rem);
+  }
+
+  .dismiss-hint {
+    display: none;
+  }
+}
+
+/* Reduced motion support */
+@media (prefers-reduced-motion: reduce) {
+  .screen[data-state='your_turn'][data-reason='approval'] .turn-badge::before,
+  .screen[data-state='idle'] .canvas,
+  .screen[data-state='working'] .ambient-layer,
+  .screen[data-state='working'] .hero-line-2,
+  .screen[data-state='working'] .pill-dot,
+  .scroll-viewport.step-enter,
+  .is-scrolling,
+  .ws-dot {
+    animation: none !important;
+  }
+
+  .scroll-viewport.is-overflowing {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+
+  .pill-text,
+  .task-text {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}

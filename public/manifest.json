@@ -1,0 +1,10 @@
+{
+  "name": "TinyScreen · Agent Glance",
+  "short_name": "TinyScreen",
+  "description": "Lightweight local AI Agent status dashboard for Codex & Antigravity",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#000000",
+  "theme_color": "#000000"
+}
