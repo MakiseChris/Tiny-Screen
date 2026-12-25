@@ -5,10 +5,11 @@ import hashlib
 import math
 import shutil
 import struct
+import zlib
 import sys
 
 from fontTools.ttLib import TTFont
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 root = Path(__file__).resolve().parents[1]
 fonts = Path(sys.argv[1])
@@ -29,7 +30,7 @@ for weight in [600, 700, 800]:
     faces[weight] = out.getvalue()
 
 
-def mask(name, text, size, weight, tracking=0):
+def mask(name, text, size, weight, tracking=0, target=None, compact=False):
     font = ImageFont.truetype(BytesIO(faces[weight]), size * 4)
     canvas = Image.new("L", (1000, size * 6))
     draw = ImageDraw.Draw(canvas)
@@ -38,9 +39,17 @@ def mask(name, text, size, weight, tracking=0):
         draw.text((round(x), size * 4), char, font=font, fill=255, anchor="ls")
         x += font.getlength(char) + 4 * tracking
     canvas = canvas.crop(canvas.getbbox())
-    w, h = (round(v / 4) for v in canvas.size)
+    w, h = target or tuple(round(v / 4) for v in canvas.size)
+    if compact:
+        ratio = min(1, (100 if size == 23 else 212)/w, 48/h)
+        w, h = round(w*ratio), round(h*ratio)
+        w += w % 2
     header.append(f"constexpr Mask {name} = {{{len(data)}, {w}, {h}}};")
-    data.extend(canvas.resize((w, h), Image.Resampling.LANCZOS).tobytes())
+    cell = canvas.resize((w, h), Image.Resampling.LANCZOS)
+    if compact:
+        packed(cell)
+    else:
+        data.extend(cell.tobytes())
 
 
 mask("all", "all", 44, 700, -1.76)
@@ -48,6 +57,7 @@ mask("quiet", "quiet.", 44, 700, -1.76)
 mask("codex", "codex", 24, 600, -1)
 mask("agent", "agent", 24, 600, -1)
 mask("working", "working", 38, 700, -1.52)
+mask("waveWord", "working", 38, 700, -1.52, (184, 50))
 mask("dot", ".", 38, 700)
 mask("approve", "approve?", 43, 800, -2)
 for word in ["done.", "all"]:
@@ -58,14 +68,50 @@ mask("clear", "CLR", 10, 700, .4)
 for name in ["IDLE", "CODEX", "ANTIGRAVITY"]:
     mask(name, name, 11, 700, .88)
 
-# Small proportional Latin alphabet, with advance followed by a 16x16 mask.
+# Keep the old advances, but choose a subpixel origin for each outline.
+# Prefer crisp stems within +/- 3/8 px of the optical centre of the cell.
+contrast = [round(255 * (a + .42 * a * (1-a) * (2*a-1))) for a in (i/255 for i in range(256))]
+
+
+def inter_cell(font, char, advance, scale):
+    # 8 samples per axis at 12 px, 4 at 24 px, on an integer baseline.
+    src = Image.new("L", (160, 144))
+    ImageDraw.Draw(src).text((16, 104), char, 255, font, anchor="ls")
+    left, _, right, _ = src.getbbox() or (16, 0, 16, 0)
+    # Preserve a clear column between adjacent letters even if both stems
+    # snap towards the same boundary. Keep the original line length.
+    usable = advance-1
+    if right-left > usable*8:
+        cell = Image.new("L", (16*scale, 16*scale))
+        cell.paste(src.crop((left, 8, right, 136)).resize((usable*scale, 16*scale), Image.Resampling.BOX))
+        return cell
+    origin = round((left + right - usable * 8) / 2)
+    best = None
+    for shift in (0, -1, 1, -2, 2, -3, 3) if scale == 1 else (0,):
+        x = origin + shift
+        if left < x or right > x + usable * 8:
+            continue
+        cell = src.crop((x, 8, x + 128, 136)).resize((16*scale, 16*scale), Image.Resampling.BOX)
+        # Semi-covered pixels cost more than opaque stems or clean counters.
+        cost = sum(a*(255-a) for a in cell.tobytes()) + shift*shift*3000
+        if best is None or cost < best[0]:
+            best = cost, cell
+    return best[1]
+
+
+def packed(cell):
+    raw = cell.tobytes()
+    data.extend(((a+8)//17)*16 + (b+8)//17 for a,b in zip(raw[::2],raw[1::2]))
+
+
 header.append(f"constexpr unsigned latin = {len(data)};")
 font = ImageFont.truetype(BytesIO(faces[700]), 12 * 4)
+hi = ImageFont.truetype(BytesIO(faces[700]), 96)
+advances = {}
 for code in range(32, 127):
-    canvas = Image.new("L", (64, 64))
-    ImageDraw.Draw(canvas).text((1, 48), chr(code), 255, font, anchor="ls")
-    data.append(round(font.getlength(chr(code)) / 4))
-    data.extend(canvas.resize((16, 16), Image.Resampling.LANCZOS).tobytes())
+    advance = advances[code] = round(font.getlength(chr(code)) / 4)
+    data.append(advance)
+    data.extend(inter_cell(hi, chr(code), advance, 1).point(contrast).tobytes())
 
 # Fixed 20-byte records, sorted by Unicode value for binary search.
 path = fonts / "fusion/fusion-pixel-12px-monospaced-zh_hans.ttf"
@@ -73,7 +119,8 @@ font = ImageFont.truetype(path, 12)
 codes = [c for c in sorted(TTFont(path).getBestCmap())
          if 0x4E00 <= c <= 0x9FFF or 0x3000 <= c <= 0x303F
          or 0xFF01 <= c <= 0xFF5E or c in map(ord, "·×—…→“”‘’、□✅")]
-header.append(f"constexpr unsigned cjk = {len(data)}, count = {len(codes)};")
+cjk = len(data)
+header.append(f"constexpr unsigned cjk = {cjk}, count = {len(codes)};")
 for code in codes:
     canvas = Image.new("1", (12, 12))
     ImageDraw.Draw(canvas).text((0, 0), chr(code), 1, font)
@@ -81,19 +128,31 @@ for code in codes:
     bits = canvas.getdata() if not hasattr(canvas, "get_flattened_data") else canvas.get_flattened_data()
     for i in range(0, 144, 8):
         data.append(sum(bool(bits[i+k]) << (7-k) for k in range(8)))
-# Fixed cells with two 4-bit alpha values per byte for the rolling number drums.
+end_cjk = len(data)
+resource = data[cjk:end_cjk]
+assert len(resource) == 20 * len(codes) and len(resource) <= 0x61000
+(root.parent / "public/flash/TinyScreen-CJK.bin").write_bytes(resource)
+header.append(f"constexpr unsigned cjkCRC = 0x{zlib.crc32(resource):08x};")
+# Keep the resource boundary at drums. Generate each actual drum size offline
+# so rolling and stationary rows use the very same coverage samples.
 header.append(f"constexpr unsigned drums = {len(data)};")
+header.append("inline unsigned drumOffset(int w, int h) {")
+digits = []
+font = ImageFont.truetype(BytesIO(faces[700]), 184)
 for code in "0123456789.%":
-    font = ImageFont.truetype(BytesIO(faces[700]), 184)
     canvas = Image.new("L", (260, 200))
     ImageDraw.Draw(canvas).text((130, 170), code, 255, font, anchor="ms")
     x, _, right, _ = canvas.getbbox()
-    glyph = canvas.crop((x, 22, right, 182))
-    glyph = glyph.resize((min(26, round(glyph.width / 4)), 40), Image.Resampling.LANCZOS)
-    cell = Image.new("L", (26, 40))
-    cell.paste(glyph, ((26 - glyph.width) // 2, 0))
-    raw = cell.tobytes()
-    data.extend((raw[i] & 240) | (raw[i+1] >> 4) for i in range(0,len(raw),2))
+    digits.append(canvas.crop((x, 22, right, 182)))
+for w, h in [(26,40), (25,40), (22,40), (21,40), (18,40), (15,40), (20,30), (30,44), (37,64)]:
+    header.append(f"    if (w == {w} && h == {h}) return {len(data)};")
+    for glyph in digits:
+        width = min(w-2, round(glyph.width*w/104))
+        bitmap = glyph.resize((width,h), Image.Resampling.LANCZOS)
+        cell = Image.new("L", (w,h))
+        cell.paste(bitmap, ((w-width)//2,0))
+        packed(cell)
+header.extend(["    return 0;", "}"])
 # Cache the anti-aliased dial geometry as sparse horizontal spans. The
 # firmware can recolor one tick without repainting its neighbors or doing trig.
 header.append(f"constexpr unsigned ticks = {len(data)};")
@@ -119,11 +178,125 @@ for i in range(60):
 offsets.append(len(spans))
 data.extend(struct.pack("<61H", *offsets))
 data.extend(spans)
+# Native-size faces for terminal titles, instruments, and the retro LCD.
+mono_path = fonts / "DejaVuSansMono-Bold.ttf"
+if not mono_path.exists():
+    mono_path = Path("C:/Windows/Fonts/DejaVuSansMono-Bold.ttf")
+(licenses / "DejaVuMono.txt").write_text(TTFont(mono_path)["name"].getDebugName(13).rstrip()+"\n",encoding="utf-8")
+alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ:%.-?"
+for name, chars, size, pitch, height in [
+        ("monoSmall", "".join(map(chr,range(32,127))), 12, 7, 16),
+        ("monoTitle", alphabet, 40, 24, 44),
+        ("monoLCD", alphabet, 32, 20, 34),
+        ("monoLarge", "0123456789:%-", 60, 37, 60),
+        ("monoRate", "0123456789.", 26, 16, 32)]:
+    header.append(f"constexpr unsigned {name} = {len(data)};")
+    font = ImageFont.truetype(mono_path, size)
+    for char in chars:
+        core = Image.new("L", (pitch,height))
+        y = (height - font.getbbox("0",anchor="ls")[1]) // 2
+        ImageDraw.Draw(core).text((0,y),char,255,font,anchor="ls")
+        if name=="monoSmall":
+            data.extend(core.point(contrast).tobytes())
+        else:
+            # Glow is separate from the sharp, hinted foreground.
+            halo = core.filter(ImageFilter.GaussianBlur(1.5))
+            for a,b in zip(core.tobytes(),halo.tobytes()):
+                data.append(((a+8)//17)*16 + (b+8)//17)
+header.append(f"constexpr unsigned latinDouble = {len(data)};")
+for code, advance in advances.items():
+    packed(inter_cell(hi, chr(code), advance, 2))
+header.append(f"constexpr unsigned monoDouble = {len(data)};")
+font = ImageFont.truetype(mono_path, 24)
+for code in range(32,127):
+    cell = Image.new("L", (14,32))
+    ImageDraw.Draw(cell).text((7,24),chr(code),255,font,anchor="ms")
+    packed(cell)
+
+# Large LCD theme. Keep these native 4-bit cells in the program so an upgrade
+# doesn't need to replace the 12 px Chinese resource in the separate slot.
+def lcd_face(name, chars, font, pitch, height, baseline):
+    header.append(f"constexpr unsigned {name} = {len(data)};")
+    for ch in chars:
+        cell = Image.new("L", (pitch, height))
+        ImageDraw.Draw(cell).text((pitch//2, baseline), ch, 255, font, anchor="ms")
+        packed(cell)
+
+lcd_face("lcdText", "".join(map(chr, range(32,127))),
+         ImageFont.truetype(mono_path, 17), 10, 20, 16)
+lcd_face("lcdMetric", "0123456789.KM%-", ImageFont.truetype(mono_path, 24), 14, 26, 22)
+sc_path = fonts / "NotoSansSC-VF.ttf"
+if not sc_path.exists():
+    sc_path = Path("C:/Windows/Fonts/NotoSansSC-VF.ttf")
+sc = TTFont(sc_path)
+assert "SIL Open Font License" in sc["name"].getDebugName(13)
+ofl = (licenses / "FusionPixel.txt").read_text(encoding="utf-8")
+(licenses / "NotoSansSC.txt").write_text("Noto Sans SC\n" + sc["name"].getDebugName(0)
+    + "\n\n" + ofl[ofl.index("This Font Software is licensed"):], encoding="utf-8")
+cn = sorted(set("缓存输入输出本周剩余额度更新于重置降水晴多云雾雷雨雪下载上传趋势等待审批选择长时间无任务完成运行出错北京°"))
+header.append(f"constexpr unsigned lcdCodes = {len(data)}, lcdCount = {len(cn)};")
+for ch in cn:
+    data.extend(struct.pack("<H", ord(ch)))
+sc_font = ImageFont.truetype(sc_path, 17)
+sc_font.set_variation_by_axes([650])
+lcd_face("lcdChinese", cn, sc_font, 18, 20, 16)
+
+# Pulse Large uses proportional ink bounds. Each glyph has its own pitch
+# so a short decimal and a long percentage can share the same alignment.
+def pulse_face(name, chars, size, weight, height, baseline):
+    font = ImageFont.truetype(BytesIO(faces[weight]), size*4)
+    start = len(data)
+    header.append(f"constexpr unsigned {name} = {start};")
+    data.extend(bytes(2*len(chars)))
+    for i, ch in enumerate(chars):
+        cell = Image.new("L", (size*6, height*4))
+        ImageDraw.Draw(cell).text((size, baseline*4), ch, font=font, fill=255, anchor="ls")
+        left, _, right, _ = cell.getbbox() or (0, 0, size, 0)
+        w = max(1, round((right-left)/4))
+        struct.pack_into("<H", data, start+2*i, len(data)-start)
+        data.append(w)
+        packed(cell.crop((left, 0, right, height*4)).resize((w, height), Image.Resampling.LANCZOS))
+
+pulse_face("pulseLabel", "".join(map(chr, range(32,127))), 18, 700, 22, 18)
+for name, size, height, baseline in [("pulseMetric",25,26,22), ("pulseRate",46,40,37), ("pulseHero",66,54,51)]:
+    pulse_face(name, "0123456789.KM%-/", size, 700 if size==25 else 800, height, baseline)
+for i,(word,size) in enumerate([("working.",23),("approve?",46),("need input.",37),
+                                ("choose one.",37),("still here?",38),("done.",59),("error.",59)]):
+    mask(f"pulseWord{i}", word, size, 800, -size*.04, compact=True)
+header.append("constexpr Mask pulseWords[] = {" + ",".join(f"pulseWord{i}" for i in range(7)) + "};")
+# Clock digits are rasterized at the final panel size.
+clock_offsets = []
+for width, height, size in [(70, 100, 116), (48, 78, 90)]:
+    font = ImageFont.truetype(BytesIO(faces[700]), size * 4)
+    for char in "0123456789":
+        clock_offsets.append(len(data))
+        canvas = Image.new("L", (width * 6, height * 4))
+        ImageDraw.Draw(canvas).text((width * 3, round(height * 3.68)), char,
+                                   255, font, anchor="ms")
+        left, _, right, _ = canvas.getbbox()
+        w = min(width - 6, round((right - left) / 4))
+        bitmap = canvas.crop((left, 0, right, height * 4)).resize((w, height), Image.Resampling.BOX)
+        cell = Image.new("L", (width, height))
+        cell.paste(bitmap, ((width - w) // 2, 0))
+        for y in range(height):
+            row = [(cell.getpixel((x, y)) + 8) // 17 for x in range(width)]
+            x = 0
+            while x < width:
+                a = row[x]
+                end = x + 1
+                if a in (0, 15):
+                    while end < width and row[end] == a:
+                        end += 1
+                    data.append((72 if a else 0) + end - x - 1)
+                else:
+                    data.append(144 + a)
+                x = end
+header.append("constexpr unsigned clockOffsets[] = {" + ",".join(map(str, clock_offsets)) + "};")
 header.append("}")
 (root / "src/atlas.bin").write_bytes(data)
 # SCons does not discover changes to files referenced by .incbin.
 asm = root / "src/atlas.S"
-body = asm.read_text().split("// atlas sha256")[0].rstrip()
+body = asm.read_text().split(".incbin")[0] + f'.incbin "src/atlas.bin",0,{cjk}\n.incbin "src/atlas.bin",{end_cjk}\n.balign 4'
 asm.write_text(body + "\n// atlas sha256 " + hashlib.sha256(data).hexdigest() + "\n")
 (root / "src/atlas.h").write_text("\n".join(header) + "\n", encoding="utf-8")
 print(f"{len(codes)} glyphs, {len(data)} bytes")

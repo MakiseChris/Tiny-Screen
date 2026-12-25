@@ -5,7 +5,7 @@ const fs=require('node:fs');
 const os=require('node:os');
 const path=require('node:path');
 const {Metrics,agyQuota}=require('../lib/metrics');
-const {readWindowsReply}=require('../lib/agy-usage');
+const {readAgyUsage}=require('../lib/agy-usage');
 
 const minute=60000, start=Date.UTC(2026,11,17);
 const config={pages:[{id:'agy',enabled:true}]};
@@ -22,38 +22,66 @@ function folder(t) {
   return dir;
 }
 
-test('Windows: transient lock and cleanup failure do not discard successful quota data',async t=>{
+test('Windows: runs agy.exe directly without a visible console or shell and caches stdout',async t=>{
   const dir=folder(t);
   const m=new Metrics(dir);
-  let reads=0,cleanups=0;
-  const lock=Object.assign(Error('busy'),{code:'EBUSY'});
-  const io={
-    stat:async()=>({size:result.length}),
-    readFile:async()=>{ if (++reads===1) throw lock; return result; },
-    rm:async()=>{cleanups++;throw lock;}
+  const calls=[];
+  let closed=false;
+  const launch=(exe,args,options,done)=>{
+    calls.push({exe,args,options});
+    return {stdin:{end(){closed=true;done(null,result);}}};
   };
-  await m.refreshAgy(start,()=>readWindowsReply(dir,async()=>{},1024,io));
-  assert.equal(reads,2);
-  assert.equal(cleanups,1);
+  await m.refreshAgy(start,()=>readAgyUsage(launch,'win32'));
+  assert.equal(calls.length,1);
+  assert.equal(path.basename(calls[0].exe),'agy.exe');
+  assert.deepEqual(calls[0].args,['usage','--json']);
+  assert.equal(calls[0].options.windowsHide,true);
+  assert.equal(calls[0].options.shell,false);
+  assert.equal(calls[0].options.timeout,23000);
+  assert.equal(calls[0].options.maxBuffer,1024*1024);
+  assert.equal(closed,true);
   assert.equal(new Metrics(dir).cache.agy[0].at,start);
   assert.equal(m.cache.agyRetry,undefined);
   assert.equal(m.quotaStatus(m.pages(config,start),start).antigravity.mode,'ready');
 });
 
-test('Windows: only an explicit successful usage response survives a failed CLI shutdown',async t=>{
-  const dir=folder(t);
+test('Windows: suppresses the detached updater for the quota process only',async t=>{
+  const key='AGY_CLI_DISABLE_AUTO_UPDATE';
+  const previous=process.env[key];
+  t.after(()=>{
+    if (previous===undefined) delete process.env[key];
+    else process.env[key]=previous;
+  });
+  // The CLI requires the literal "true", even if the parent already uses "1".
+  process.env[key]='1';
+  const launch=(exe,args,options,done)=>{
+    assert.equal(options.env[key],'true');
+    assert.equal(options.env.PATH ?? options.env.Path,process.env.PATH);
+    assert.equal(process.env[key],'1');
+    done(null,result);
+    return {};
+  };
+  assert.equal(await readAgyUsage(launch,'win32'),result);
+  assert.equal(process.env[key],'1');
+});
+
+test('Windows: only an explicit successful usage response survives a failed CLI shutdown',async()=>{
   const exit=Error('exit');
-  const run=async()=>{throw exit;};
   const body=JSON.parse(result);
   let output=JSON.stringify({...body,status:'SUCCESS'});
-  const io={stat:async()=>({size:output.length}),readFile:async()=>output,rm:async()=>{}};
-  const read=()=>readWindowsReply(dir,run,1024,io);
+  const read=()=>readAgyUsage((exe,args,options,done)=>{
+    done(exit,output);
+    return {};
+  },'win32');
   assert.equal(await read(),output);
   for(const invalid of ['','{',result,JSON.stringify({...body,status:'ERROR'}),
     '{"status":"SUCCESS","command":{"name":"other","data":{"groups":[]}}}']) {
     output=invalid;
     await assert.rejects(read,exit);
   }
+  output=JSON.stringify({...body,status:'SUCCESS'});
+  exit.code='ERR_CHILD_PROCESS_STDIO_MAXBUFFER';
+  await assert.rejects(read,exit);
 });
 
 test('agy usage preserves zero, ignores unavailable limits and handles unstarted reset clocks',()=>{

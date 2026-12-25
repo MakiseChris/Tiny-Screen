@@ -36,6 +36,101 @@ function apply(frame,pixels) {
   return area;
 }
 
+test('vertical Pulse rolls across midnight on older boards and stops when Working takes over',()=>{
+  const d=new Dashboard(),messages=[],pixels=new Uint16Array(57600);
+  const ws={readyState:1,send:b=>messages.push(b)};
+  d.hello(ws,{pulse:1,regions:1,themes:1});
+  d.config={...defaults,clockStyle:'pulseMono'};
+  const midnight=+new Date(2026,11,23);
+  const idle=()=>d.status({state:'idle'});
+  d.push(ws,idle(),true,midnight-500);
+  assert.equal(JSON.parse(messages.shift()).data.motion.mode,10);
+  apply(messages.shift(),pixels);
+  const seconds=()=>pixels.slice(194*240+186,224*240).filter((_,i)=>i%240<42);
+  const old=seconds();
+  const tick=t=>{
+    d.tickSlides([ws],idle,midnight+t);
+    for(const packet of messages.splice(0))apply(packet,pixels);
+  };
+  tick(80);
+  const rolling=seconds();
+  assert.notDeepEqual(rolling,old);
+  tick(400);
+  assert.notDeepEqual(rolling,seconds());
+  assert.deepEqual(pixels,rgb565(render('clock',null,d.config,midnight+400)));
+  d.push(ws,d.status({state:'working',agent:'codex',startedAt:midnight}),true,midnight+500);
+  assert.ok(ws.last.work && !ws.last.stackedCanvas);
+});
+
+test('vertical firmware receives only seconds between minute changes and a paired slide on exit',()=>{
+  const d=new Dashboard(),messages=[],ws={send:b=>messages.push(b)};
+  d.hello(ws,{pulse:1,regions:1,scenes:1,stackedClock:1});
+  d.config={...defaults,clockStyle:'pulseMono'};
+  const idle=d.status({state:'idle'});
+  d.push(ws,idle,true,38000);
+  const motion=JSON.parse(messages.shift()).data.motion;
+  assert.equal(motion.mode,3);
+  assert.equal(motion.stacked,true);
+  const base=new Uint16Array(57600);
+  apply(messages.shift(),base);
+  for(let y=0;y<240;y++)assert.ok(!base.subarray(240*y+160,240*y+184).some(Boolean));
+  d.push(ws,idle,false,39000);
+  assert.equal(JSON.parse(messages.shift()).data.motion.sec,39);
+  assert.equal(messages.length,0);
+  d.pushPulse(ws,idle,100,true,40000,{id:'network',data:{down:0,up:0,trend:[]}});
+  assert.equal(JSON.parse(messages.shift()).data.scene,true);
+  assert.equal(messages.shift()[0],0x53);
+});
+
+test('dual tasks reconstruct across theme changes, alerts and return to one task',()=>{
+  const {Sessions}=require('../lib/sessions');
+  const {renderSplit}=require('../lib/split');
+  const sessions=new Sessions({doneMs:10000});
+  const d=new Dashboard(null,sessions);
+  const codex={agent:'codex',sessionId:'1',state:'working',task:'项目 · 正在编辑 server.js 和测试文件'};
+  const agy={agent:'antigravity',sessionId:'2',state:'working',task:'运行 · npm test'};
+  sessions.apply(agy,1000);
+  sessions.apply(codex,2000);
+  sessions.entries.get('codex/1').usage={output:12345,input:100000,cache:53000};
+  const pixels=new Uint16Array(57600),frames=[];
+  const ws={readyState:1,send:packet=>{
+    if(Buffer.isBuffer(packet)){apply(packet,pixels);frames.push(packet)}
+  }};
+  d.hello(ws,{regions:1,pulse:1,themes:1,infoRow:1});
+  const push=now=>{
+    sessions.select(now);
+    d.push(ws,d.status(sessions.snapshot(now)),true,now);
+  };
+  let time=20000;
+  for(const style of ['retro','dots','terminal','pulseMono','pulse','dots']){
+    d.config={...defaults,clockStyle:style};
+    push(time);
+    assert.equal(ws.last.theme,'split');
+    assert.equal(ws.last.style,style);
+    assert.equal(frames.at(-1)[1],1);
+    const check=ms=>{
+      const rows=sessions.panelTasks(time+ms).map(s=>d.status(s));
+      assert.deepEqual(pixels,rgb565(renderSplit(style,rows,ms)),style);
+    };
+    check(0);
+    d.tickTheme(ws,time+200);
+    check(200);
+    assert.equal(frames.at(-1)[1],0);
+    sessions.apply({...agy,state:'your_turn',reason:'approval',prompt:'choice'},time+400);
+    push(time+400);check(400);
+    sessions.apply({...agy,event:'PostToolUse'},time+600);
+    push(time+600);check(600);
+    time+=1000;
+  }
+  sessions.apply({...codex,state:'your_turn',reason:'done'},time);
+  push(time);
+  assert.equal(ws.last.tasks[0].kind,'done');
+  push(time+10000);
+  assert.equal(ws.last.theme,'dots');
+  assert.equal(ws.last.status.agent,'antigravity');
+  assert.equal(frames.at(-1)[1],1);
+});
+
 test('terminal edges are black and the graded RGB565 halo is stable between ticks',()=>{
   const frame=sec=>rgb565(render('clock',true,{clockStyle:'terminal'},new Date(2026,11,15,8,0,sec)));
   const pixels=frame(0);

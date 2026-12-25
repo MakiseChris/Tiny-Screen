@@ -50,6 +50,11 @@ int main() {
         }
     }
     View &v = views[1];
+    v.state=screen::Working;
+    v.width=168;
+    assert(v.offset(2200)==0);
+    v.width=169;
+    assert(v.offset(2200)>0);
     v.setTask("中文任务 · abcdefghijklmnopqrstuvwxyz / very long footer 测试");
     assert(v.offset(0)==0 && v.offset(2200)>0 && v.width>171);
     for (int t=0; t<12000; t+=37)

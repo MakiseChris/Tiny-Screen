@@ -66,6 +66,12 @@
             <TextBlock x:Name="PowerText" Text="启动服务"/>
           </StackPanel>
         </Button>
+        <Button x:Name="RestartService" DockPanel.Dock="Right" Margin="0,0,8,0" IsEnabled="False" VerticalAlignment="Center" Click="PowerClick">
+          <StackPanel Orientation="Horizontal">
+            <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE72C;" VerticalAlignment="Center" Margin="0,0,8,0"/>
+            <TextBlock Text="重启服务"/>
+          </StackPanel>
+        </Button>
         <TextBlock DockPanel.Dock="Right" x:Name="ServiceText" Text="正在连接" VerticalAlignment="Center" Margin="9,0,18,0" MaxWidth="270" TextWrapping="Wrap"/>
         <Ellipse DockPanel.Dock="Right" x:Name="ServiceDot" Fill="#A2A8B6" Width="9" Height="9"/>
       </DockPanel>
@@ -91,8 +97,7 @@
             <Border Background="#181A23" CornerRadius="28" BorderThickness="2" BorderBrush="#464956" Padding="12">
               <Border.Effect><DropShadowEffect Color="#161A37" BlurRadius="24" ShadowDepth="10" Opacity=".32" Direction="270"/></Border.Effect>
               <Border ClipToBounds="True" Background="#0C101C" Width="240" Height="240">
-                <Border.Clip><RectangleGeometry Rect="0,0,240,240" RadiusX="14" RadiusY="14"/></Border.Clip>
-                <Image x:Name="Screen" Stretch="Fill" AutomationProperties.Name="小屏预览" RenderOptions.BitmapScalingMode="HighQuality"/>
+                <Image x:Name="Screen" Stretch="Fill" AutomationProperties.Name="小屏预览" SnapsToDevicePixels="True" RenderOptions.BitmapScalingMode="NearestNeighbor"/>
               </Border>
             </Border>
           </Viewbox>
@@ -126,12 +131,16 @@
           <RadioButton Style="{StaticResource Tab}" Content="任务文案" Checked="SwitchTab"/>
           <RadioButton Style="{StaticResource Tab}" Content="网络与固件" Checked="SwitchTab"/>
           <RadioButton x:Name="AgentsTab" Style="{StaticResource Tab}" Content="应用接入" Checked="SwitchTab"/>
+          <RadioButton x:Name="StatsTab" Style="{StaticResource Tab}" Content="用量统计" Checked="SwitchTab"/>
         </UniformGrid>
       </Border>
       <ScrollViewer Grid.Row="1" x:Name="Scroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="28,17,28,10">
         <Grid x:Name="Panels">
           <StackPanel x:Name="Playlist">
-            <TextBlock Text="界面主题" Style="{StaticResource Heading}"/>
+            <DockPanel Margin="0,0,0,9">
+              <Button x:Name="WorkPreview" DockPanel.Dock="Right" Style="{StaticResource Flat}" Padding="10,3" Click="ToggleWorkPreview" Content="预览工作页"/>
+              <TextBlock Text="界面主题" Style="{StaticResource Heading}" Margin="0" VerticalAlignment="Center"/>
+            </DockPanel>
             <UniformGrid Rows="1" x:Name="Themes" Margin="-4,0"/>
             <TextBlock Text="空闲轮播" Style="{StaticResource Heading}" Margin="0,18,0,10"/>
             <Border Style="{StaticResource Card}" Padding="5">
@@ -264,11 +273,96 @@
             <ContentControl x:Name="CodexCard" ContentTemplate="{StaticResource AgentCard}" Focusable="False"/>
             <ContentControl x:Name="AntigravityCard" ContentTemplate="{StaticResource AgentCard}" Focusable="False" Margin="0,16,0,0"/>
           </StackPanel>
+          <StackPanel x:Name="Statistics" Visibility="Collapsed">
+            <DockPanel Margin="0,0,0,14">
+              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <RadioButton Content="今天" Width="74" Style="{StaticResource Theme}" IsChecked="True" Checked="PeriodChanged"/>
+                <RadioButton x:Name="Week" Content="近 7 天" Width="86" Style="{StaticResource Theme}" Checked="PeriodChanged"/>
+              </StackPanel>
+              <TextBlock Text="用量概览" Style="{StaticResource Heading}" VerticalAlignment="Center" Margin="0"/>
+            </DockPanel>
+            <TextBlock x:Name="StatsNotice" Foreground="{StaticResource Sub}">
+              <TextBlock.Style>
+                <Style TargetType="TextBlock">
+                  <Setter Property="Margin" Value="0,0,0,12"/>
+                  <Style.Triggers><Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers>
+                </Style>
+              </TextBlock.Style>
+            </TextBlock>
+            <StackPanel x:Name="StatsBody">
+              <ItemsControl x:Name="Summary" Margin="-5,0,-5,14">
+                <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <Border Style="{StaticResource Card}" Padding="14,12" Margin="5,0">
+                      <StackPanel>
+                        <TextBlock Text="{Binding Label}" Foreground="{StaticResource Sub}" FontSize="14"/>
+                        <Viewbox Height="34" StretchDirection="DownOnly" HorizontalAlignment="Left">
+                          <TextBlock Text="{Binding Value}" FontSize="24" FontWeight="DemiBold"/>
+                        </Viewbox>
+                      </StackPanel>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <Border Style="{StaticResource Card}" Padding="16,12">
+                <StackPanel>
+                  <UniformGrid Rows="1" TextElement.Foreground="{StaticResource Sub}">
+                    <TextBlock Text="应用"/>
+                    <TextBlock Text="输入" TextAlignment="Right"/>
+                    <TextBlock Text="输出" TextAlignment="Right"/>
+                    <TextBlock Text="均速 (tok/s)" TextAlignment="Right"/>
+                  </UniformGrid>
+                  <Border Height="1" Background="{StaticResource Line}" Margin="0,10,0,4"/>
+                  <ItemsControl x:Name="Breakdown">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate>
+                        <UniformGrid Rows="1" Margin="0,6">
+                          <TextBlock Text="{Binding Name}" FontWeight="DemiBold"/>
+                          <TextBlock Text="{Binding Input}" TextAlignment="Right"/>
+                          <TextBlock Text="{Binding Output}" TextAlignment="Right"/>
+                          <TextBlock Text="{Binding Speed}" TextAlignment="Right"/>
+                        </UniformGrid>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+              </Border>
+              <Border Style="{StaticResource Card}" Padding="16,12" Margin="0,14,0,0">
+                <StackPanel>
+                  <DockPanel>
+                    <TextBlock DockPanel.Dock="Right" Text="● 输出" Foreground="#008875" Margin="18,0,0,0"/>
+                    <TextBlock DockPanel.Dock="Right" Text="● 输入" Foreground="{StaticResource Accent}"/>
+                    <TextBlock Text="近 7 天 Token 用量" FontWeight="DemiBold"/>
+                  </DockPanel>
+                  <ItemsControl x:Name="Trend" Margin="0,12,0,0">
+                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate>
+                        <StackPanel ToolTip="{Binding Hint}" Background="Transparent">
+                          <Grid Height="88">
+                            <StackPanel VerticalAlignment="Bottom" Width="28">
+                              <Border Background="#008875" Height="{Binding OutHeight}"/>
+                              <Border Background="{StaticResource Accent}" Height="{Binding InHeight}"/>
+                            </StackPanel>
+                          </Grid>
+                          <Border Height="1" Background="{StaticResource Line}"/>
+                          <TextBlock Text="{Binding Label}" HorizontalAlignment="Center" FontSize="13" Margin="0,6,0,0" Foreground="{StaticResource Sub}"/>
+                        </StackPanel>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+          </StackPanel>
         </Grid>
       </ScrollViewer>
       <Border Grid.Row="2" Margin="28,0" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0">
         <DockPanel VerticalAlignment="Center">
           <Button x:Name="Reset" Content="恢复默认值" Style="{StaticResource Flat}" Click="ResetClick"/>
+          <TextBlock x:Name="StatsNote" Visibility="Collapsed" FontSize="13" Foreground="{StaticResource Sub}"
+                     Text="仅统计本机采集的用量。输入含缓存，均速按各轮截至最后一次采样的总耗时计算。" TextWrapping="Wrap" MaxWidth="470"/>
           <Button x:Name="Save" Style="{StaticResource Primary}" Content="保存设置" DockPanel.Dock="Right" Click="SaveClick"/>
           <Button x:Name="DetectAgents" Style="{StaticResource Primary}" Content="重新检测" DockPanel.Dock="Right"
                   Click="DetectAgentsClick" Visibility="Collapsed"/>

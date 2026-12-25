@@ -25,7 +25,9 @@ namespace TinyScreen
             VersionText.Text = device == null ? "" : device.firmware ?? "不支持无线更新";
             Address.Text = "本机地址   " + ((state.addresses ?? new string[0]).FirstOrDefault() ?? "—");
             NoDevice.Visibility = device == null ? Visibility.Visible : Visibility.Collapsed;
-            NoDevice.Text = state.screenIp == null ? "小屏未连接" : "小屏未配对";
+            NoDevice.Text = state.linkState == "unstable" ? "小屏上报中断，正在检查连接" :
+                state.linkState == "poll" ? "小屏正在轮询，等待推送恢复" :
+                state.screenIp == null ? "小屏未连接" : "小屏未配对";
             ImportKey.IsEnabled = !DeviceBusy;
             ExportKey.IsEnabled = !DeviceBusy && File.Exists(PairingKey);
             Networks.Visibility = device == null ? Visibility.Collapsed : Visibility.Visible;
@@ -190,7 +192,7 @@ namespace TinyScreen
             if (!Confirm(online ? "导入配对密钥并重启电脑服务？" : "导入配对密钥？")) return;
             powerBusy = true;
             generation++;
-            Power.IsEnabled = Editor.IsEnabled = false;
+            RestartService.IsEnabled = Power.IsEnabled = Editor.IsEnabled = false;
             try
             {
                 if (new FileInfo(dialog.FileName).Length != 32) throw new IOException("无效的配对密钥");

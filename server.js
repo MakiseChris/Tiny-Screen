@@ -26,14 +26,15 @@ const sessions = new Sessions({
   doneMs: DONE_AUTO_CLEAR_MS,
   staleMs: Number(process.env.STALE_MS) || 300000,
   rotateMs: Math.max(1000, Number(process.env.ROTATE_MS) || 5000),
-  records: stateFile ? restore(stateFile) : [],
+  ...(stateFile ? restore(stateFile) : {}),
 });
 const installed = require('node:fs').existsSync(path.join(__dirname,'installed.json'));
 const watchLogs = process.env.TINYSCREEN_LOGS === '1' || (installed && process.env.TINYSCREEN_LOGS !== '0');
 const logs = stateFile && watchLogs ? new Transcripts(sessions) : null;
 sessions.select();
 const {Dashboard}=require('./lib/dashboard');
-const dashboard=new Dashboard(stateFile ? path.dirname(stateFile) : null);
+const link=require('./lib/screen-link');
+const dashboard=new Dashboard(stateFile ? path.dirname(stateFile) : null,sessions);
 if (logs) logs.onQuota=(value,at)=>dashboard.metrics.capture(value,at);
 const status=()=>dashboard.status(sessions.snapshot());
 
@@ -197,6 +198,7 @@ function updateStatus(input) {
   if (dashboard.metrics.paused.has(agent)) return {ok:true, status:status()};
   const prompt=input.prompt || (['input','question'].includes(input.reason)?'input':input.reason==='choice'?'choice':'');
   const accepted=sessions.apply({ ...input, prompt, agent, state, reason, task:normalizeTask(input.task ?? input.message) });
+  if(accepted && logs && ['UserPromptSubmit','PreInvocation'].includes(input.event))logs.discoverAt=0;
   if (accepted && agent==='antigravity' && input.event==='Stop' && reason==='done' &&
       dashboard.config.pages.some(p=>p.id==='agy' && p.enabled)) dashboard.metrics.noteAgyStop();
   refresh();
@@ -227,14 +229,20 @@ const timers = [
   setInterval(()=>{
     syncConnections();
     if(stateFile) dashboard.metrics.tick(dashboard.config,[...wss.clients].some(ws=>
-      ws.device && ws.paired && ws.isAlive && ws.readyState===WebSocket.OPEN && !ws.otaAck));
-    for(const ws of wss.clients) if(ws.v3 && ws.readyState===WebSocket.OPEN) dashboard.push(ws,forScreen(ws));
+      ws.device && ws.paired && !link.stale(ws) && ws.readyState===WebSocket.OPEN && !ws.otaAck));
+    const now=Date.now();
+    for(const ws of wss.clients){
+      link.probe(ws,now);
+      if(ws.v3 && ws.readyState===WebSocket.OPEN)dashboard.push(ws,forScreen(ws),now-ws.statusAt>=2500,now);
+    }
   },1000),
   setInterval(refresh,100),
   setInterval(reconcile,2500),
   setInterval(save,500),
-  // Refresh unchanged pages before the MG01 starts HTTP recovery at 6s.
-  setInterval(() => broadcastStatus(true),4000),
+  // Legacy screens do not negotiate canvas updates.
+  setInterval(()=>{
+    for(const ws of wss.clients)if(ws.device && !ws.v3 && ws.readyState===WebSocket.OPEN)ws.send(packet(ws));
+  },4000),
 ];
 for (const timer of timers) timer.unref();
 if (stateFile) {
@@ -243,11 +251,19 @@ if (stateFile) {
 }
 
 app.get('/api/status', (req, res) => {
+  const current=sharing.project(status(),!isLocal(req));
+  if(req.get('X-TinyScreen-Mode')==='poll'){
+    dashboard.lastPoll=Date.now();
+    // Keep the selected LCD layout during push outages. Work counters and
+    // quota data stay on the device stream, outside the public status.
+    if(['retro','retroLarge','pulseLarge'].includes(dashboard.config.clockStyle))
+      current.theme=dashboard.config.clockStyle;
+  }
   const time = formatClock();
   res.set('X-TinyScreen-Clock', time.slice(0, 5));
   res.set('X-TinyScreen-Version', sessions.visible.version);
   res.set('Cache-Control', 'no-store');
-  res.json({ ok: true, clockWeather:dashboard.clockWeather(Date.now()), clockSecond:Number(time.slice(6)), status:sharing.project(status(),!isLocal(req)) });
+  res.json({ ok: true, clockWeather:dashboard.clockWeather(Date.now()), clockSecond:Number(time.slice(6)), status:current });
 });
 
 app.post('/api/status', (req, res) => {
@@ -271,35 +287,42 @@ app.post('/api/reset', (req, res) => {
 
 app.get('/health', (_req, res) => {
   res.json({ ok:true, service:'TinyScreen', version:3, pid:process.pid,
-    clients:wss.clients.size, screens:[...wss.clients].filter(c => c.device).length,
+    clients:wss.clients.size, screens:[...wss.clients].filter(c => c.device && c.readyState===1 && !link.stale(c)).length,
     active:[...sessions.entries.values()].filter(s => s.state !== 'idle').length,
     uptime:Math.floor(process.uptime()) });
 });
 
 wss.on('connection', (ws, req) => {
   ws.remote = !isLocal(req);
+  ws.project = s => sharing.project(s,ws.remote);
   ws.device = req.url === '/mg01';
   const connectedAt=Date.now();
   ws.on('close', code => {
     if(stateFile && ws.paired) console.log(new Date().toISOString(),'MG01 closed',code,
-      'durationMs',Date.now()-connectedAt,'lastLink',ws.info.link);
+      'durationMs',Date.now()-connectedAt,'source',ws.closeSource||'socket','lastLink',ws.info.link);
   });
-  ws.isAlive = true;
-  ws.on('pong', () => { ws.isAlive = true; });
+  link.heard(ws,connectedAt);
+  ws.on('pong', () => link.heard(ws));
+  ws.on('error',error=>{
+    if(stateFile && ws.device)console.warn(new Date().toISOString(),'MG01 socket error',error.code);
+  });
   ws.send(packet(ws));
 
   ws.on('message', (raw) => {
     try {
       const msg = JSON.parse(raw.toString());
+      if(ws.device)link.heard(ws);
       if (ws.device && msg?.type==='hello' && msg.v===3) {
         dashboard.hello(ws,msg);
         if(ws.paired) {
           ws.info.connectedAt=connectedAt;
-          if(stateFile) console.log(new Date().toISOString(),'MG01 connected',ws.info.firmware,ws.info.lastOffline);
+          ws.info.diagnostics=link.diagnostics(msg,['wifiDrops','wifiReason','wsDrops','reset','wifiMs','maxLoopMs','pollCode']);
+          link.replacePrevious(wss.clients,ws);
+          if(stateFile) console.log(new Date().toISOString(),'MG01 connected',ws.info.firmware,ws.info.lastOffline,ws.info.diagnostics);
         }
         dashboard.push(ws,forScreen(ws),true);
-      } else if (ws.paired && msg?.type==='link' && [msg.rssi,msg.gap,msg.up].every(Number.isSafeInteger)) {
-        ws.info.link={at:Date.now(),rssi:msg.rssi,pushAgeMs:msg.gap,uptimeMs:msg.up};
+      } else if (msg?.type==='link') {
+        link.acceptLink(ws,msg);
       } else if (msg?.type==='slideReady' && ws.pendingSlide && ws.pendingSlide.id===msg.id) {
         ws.pendingSlide.ready=true;
       } else if (msg?.type==='stageMiss' && ws.stage) {
@@ -334,6 +357,7 @@ wss.on('connection', (ws, req) => {
 // Keep mobile WebSocket connections clean and detect silent Wi-Fi drops
 const heartbeatTimer = setInterval(() => {
   for (const ws of wss.clients) {
+    if(ws.device || ws.readyState!==WebSocket.OPEN)continue;
     if (ws.isAlive === false) {
       ws.terminate();
       continue;

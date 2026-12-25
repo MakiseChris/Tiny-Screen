@@ -46,6 +46,47 @@ try {
         $png = $service.Preview($state.config, 'clock', $false).GetAwaiter().GetResult()
         if ($state.config.brightness -ne 43 -or $png.Length -lt 100) { throw 'Desktop offline preview failed' }
         Write-Output 'Bundled desktop offline state and preview passed.'
+        $window = [TinyScreen.SettingsWindow]::new($engine)
+        $state.statistics = @(
+            [TinyScreen.UsageDay]@{day=[datetime]::Today.ToString('yyyy-MM-dd');agent='codex';input=700;output=30;ms=1000}
+            [TinyScreen.UsageDay]@{day=[datetime]::Today.AddDays(-1).ToString('yyyy-MM-dd');agent='antigravity';input=100;output=50;ms=3000}
+        )
+        $fields = @{state=$state; draft=$state.config; baseline=$state.config; online=$true}
+        foreach ($key in $fields.Keys) {
+            $window.GetType().GetField($key,'Instance,NonPublic').SetValue($window,$fields[$key])
+        }
+        $restart = $window.FindName('RestartService')
+        $window.FindName('Editor').IsEnabled = $true
+        $flags = [Reflection.BindingFlags]'Instance,NonPublic'
+        $window.GetType().GetMethod('LoadDraft',$flags).Invoke($window,@($state.config))
+        $tiles = $window.FindName('Themes')
+        $originalTheme = $state.config.clockStyle
+        foreach ($id in 'retro','retroLarge','retro','pulse','pulseLarge','pulse') {
+            $index = [array]::IndexOf($state.clockStyles.id,$id)
+            if ($index -lt 0) { throw "Missing theme $id" }
+            $tile = $tiles.Children[$index]
+            $tile.IsChecked = $true
+            $tile.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+            $draft = $window.GetType().GetField('draft',$flags).GetValue($window)
+            if ($draft.clockStyle -ne $id -or $state.config.clockStyle -ne $originalTheme) {
+                throw "Selecting $id should update only the draft"
+            }
+        }
+        Write-Output 'Desktop theme switching passed.'
+        $buttons = $window.GetType().GetMethod('UpdateButtons',[Reflection.BindingFlags]'Instance,NonPublic')
+        foreach ($mode in 'online','busy','offline','online') {
+            $window.GetType().GetField('online','Instance,NonPublic').SetValue($window,($mode -ne 'offline'))
+            $window.GetType().GetField('powerBusy','Instance,NonPublic').SetValue($window,($mode -eq 'busy'))
+            $buttons.Invoke($window,$null)
+            if ($restart.IsEnabled -ne ($mode -eq 'online')) { throw "Restart button failed in $mode" }
+        }
+        $window.FindName('StatsTab').IsChecked = $true
+        $summary = $window.FindName('Summary')
+        if ($summary.Items[0].Value -ne '700' -or $window.FindName('Save').Visibility -ne 'Collapsed') { throw 'Today view failed' }
+        $window.FindName('Week').IsChecked = $true
+        if ($summary.Items[0].Value -ne '800' -or $summary.Items[2].Value -ne (20).ToString('N1') -or
+            $window.FindName('Trend').Items.Count -ne 7) { throw 'Weekly view failed' }
+        Write-Output 'Desktop usage statistics passed.'
     } finally { Pop-Location }
 } finally {
     foreach ($key in $original.Keys) { [Environment]::SetEnvironmentVariable($key,$original[$key],'Process') }

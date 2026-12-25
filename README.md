@@ -2,13 +2,17 @@
 
 拿旧手机或 MG01 小电视当副屏，看 Codex / Antigravity 现在是在干活、等你确认、跑完了还是报错。多会话同时跑时优先弹报错和待确认，手机点一下就能消掉当前提醒。
 
-| Pulse | 复古掌机 |
-| :---: | :---: |
-| [![Pulse 主题九种画面](public/flash/preview.png)](public/flash/preview.png) | [![复古掌机主题九种画面](docs/themes/retro.png)](docs/themes/retro.png) |
-| **极简点阵** | **终端监视** |
-| [![极简点阵主题九种画面](docs/themes/dots.png)](docs/themes/dots.png) | [![终端监视主题九种画面](docs/themes/terminal.png)](docs/themes/terminal.png) |
+**桌面端 1.5.0 · MG01 5.3.1**　小屏现在自己绘制界面和动画。工作页可查看输出速度、输入、输出、缓存和剩余额度。看不清小字时，可以在「主题与轮播」切换到 Pulse 大字或掌机大字。点击下图可放大查看。
 
-个人做着玩的小项目。电脑跑个本地服务，手机开浏览器看，MG01 连 Wi-Fi 收画面，内置 Pulse、复古掌机、极简点阵、终端监视四套主题（空闲时小屏能轮播时钟、网速、额度和天气）。
+| Pulse 大字 | 掌机大字 |
+| :---: | :---: |
+| [![Pulse 大字，含 100% 额度圆环](docs/themes/pulseLarge.png)](docs/themes/pulseLarge.png) | [![掌机大字](docs/themes/retroLarge.png)](docs/themes/retroLarge.png) |
+| **默认 Pulse** | **Pulse 纵向** |
+| [![默认 Pulse](public/flash/preview.png)](public/flash/preview.png) | [![Pulse 纵向](docs/themes/pulseMono.png)](docs/themes/pulseMono.png) |
+| **复古掌机** | **终端监视** |
+| [![复古掌机](docs/themes/retro.png)](docs/themes/retro.png) | [![终端监视](docs/themes/terminal.png)](docs/themes/terminal.png) |
+
+**从 4.x 升级**　先备份设备，用 USB 同时写入程序和独立中文字库。网页烧录会处理两个文件。仅更新程序会缺少字库。原点阵设置将自动切换为 Pulse 纵向。[升级说明](firmware/README.md#编译和烧录) · [更新记录](CHANGELOG.md)
 
 [使用手册](docs/USAGE.md) · [MG01 刷机与配网](firmware/README.md) · [构建与贡献](CONTRIBUTING.md) · [安全与隐私](SECURITY.md) · [许可与来源](THIRD-PARTY-NOTICES.md)
 
@@ -53,7 +57,7 @@ Windows 安装版在「应用接入」里勾一下就行。源码跑的话，把
 
 - 源码模式默认不扫日志，要补齐漏掉的会话启动前设 `TINYSCREEN_LOGS=1`。
 - 账号额度只在已配对小屏在线、开了对应页且本机客户端可用时才查。
-- 天气默认关闭，打开后用 [Open-Meteo](https://open-meteo.com/) 非商业免费接口。
+- 天气演示和初始城市为北京。天气默认关闭，打开后用 [Open-Meteo](https://open-meteo.com/) 非商业免费接口。
 
 ## 致谢与许可
 

@@ -36,5 +36,11 @@ for (const file of ['LICENSE','THIRD-PARTY-NOTICES.md','firmware/src/atlas.bin',
 const sha=require('node:crypto').createHash('sha256').update(fs.readFileSync('firmware/src/atlas.bin')).digest('hex');
 if (!fs.readFileSync('firmware/src/atlas.S','utf8').includes(sha))throw Error('Atlas hash mismatch');
 require('./firmware').metadata();
+const preview=new WebAssembly.Module(fs.readFileSync('lib/settings-preview.wasm'));
+if(WebAssembly.Module.imports(preview).length)throw Error('Preview must be self-contained');
+const exportsFound=WebAssembly.Module.exports(preview).map(e=>e.name);
+for(const name of ['memory','_initialize','loadAtlas','input','snapshot']){
+  if(!exportsFound.includes(name))throw Error('Missing preview export: '+name);
+}
 if(failed)process.exitCode=1;
 else console.log(names.length+' source files checked. Review output and private data manually before publishing.');

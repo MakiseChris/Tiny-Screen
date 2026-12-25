@@ -1,6 +1,6 @@
 {
   "name": "TinyScreen MG01",
-  "version": "4.7.0",
+  "version": "5.3.1",
   "new_install_prompt_erase": true,
   "new_install_improv_wait_time": 0,
   "builds": [
@@ -10,6 +10,10 @@
         {
           "path": "TinyScreen-MG01.bin",
           "offset": 0
+        },
+        {
+          "path": "TinyScreen-CJK.bin",
+          "offset": 1310720
         }
       ]
     }

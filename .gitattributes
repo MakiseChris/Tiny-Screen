@@ -1,5 +1,6 @@
 * text=auto
 *.bin binary
+*.wasm binary
 *.ico binary
 *.png binary
 *.gif binary

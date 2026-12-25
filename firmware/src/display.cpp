@@ -2,9 +2,9 @@
 #include <algorithm>
 #include <cstring>
 #ifdef ARDUINO
+#include <Arduino.h>
 #include <pgmspace.h>
 extern "C" const uint8_t tinyAtlas[];
-static uint8_t at(unsigned pos) { return pgm_read_byte(tinyAtlas + pos); }
 #else
 extern const uint8_t *tinyAtlas;
 static uint8_t at(unsigned pos) { return tinyAtlas[pos]; }
@@ -17,13 +17,66 @@ using namespace assets;
 using std::min;
 using std::max;
 
+#ifdef ARDUINO
+// The 4M1M layout places OTA images at 0x300000 - roundedSize (max 1 MiB).
+// Keep the font outside both program slots and the LittleFS partition.
+constexpr uint32_t fontBase=0x140000;
+static_assert(count*20<=0x61000,"resource slot too small");
+static bool fontReady=false;
+bool initFont(){
+    uint32_t buf[64],crc=~0u;
+    if(ESP.getFlashChipRealSize()<0x400000)return false;
+    for(unsigned i=0;i<count*20;i+=sizeof buf){
+        unsigned n=min(unsigned(sizeof buf),count*20-i);
+        if(!ESP.flashRead(fontBase+i,buf,n))return false;
+        for(unsigned j=0;j<n;j++){
+            crc^=reinterpret_cast<uint8_t*>(buf)[j];
+            for(int k=0;k<8;k++)crc=(crc>>1)^((crc&1)?0xedb88320u:0);
+        }
+        if(!(i%8192))yield();
+    }
+    fontReady=(~crc==cjkCRC);
+    return fontReady;
+}
+static uint8_t at(unsigned pos){
+    return pgm_read_byte(tinyAtlas+(pos<drums?pos:pos-count*20));
+}
+static unsigned codeAt(unsigned index){
+    uint32_t code=0;
+    if(!fontReady || !ESP.flashRead(fontBase+20*index,&code,4))return 0;
+    return code&65535;
+}
+// Cache whole glyphs. A scrolling line needs at most 16 visible CJK cells.
+static const uint8_t *bitmap(unsigned index){
+    struct Cell {uint32_t record[5]; unsigned id;};
+    static Cell cells[24]={};
+    static unsigned next=0;
+    for(auto &c:cells)if(c.id==index+1)return reinterpret_cast<uint8_t*>(c.record)+2;
+    Cell &c=cells[next++%24];
+    c.id=0;
+    if(!ESP.flashRead(fontBase+20*index,c.record,20))return nullptr;
+    c.id=index+1;
+    return reinterpret_cast<uint8_t*>(c.record)+2;
+}
+#else
+bool initFont(){return true;}
+static unsigned codeAt(unsigned i){return at(cjk+i*20)|(at(cjk+i*20+1)<<8);}
+static const uint8_t *bitmap(unsigned i){return tinyAtlas+cjk+i*20+2;}
+#endif
+
+uint8_t terminalPixel(int face,unsigned glyph,int x,int y){
+    const unsigned offset=face==0?monoTitle:face==1?monoLCD:face==2?monoLarge:monoRate;
+    int w=face==0?24:face==1?20:face==2?37:16;
+    int h=face==0?44:face==1?34:face==2?60:32;
+    return at(offset+(glyph*h+y)*w+x);
+}
+
 static uint16_t glyph(unsigned cp) {
     if (cp >= 32 && cp < 127) return cp;
     int a = 0, b = count;
     while (a < b) {
         int mid = (a + b) / 2;
-        unsigned p = cjk + mid * 20;
-        unsigned code = at(p) | (at(p+1) << 8);
+        unsigned code = codeAt(mid);
         if (code == cp) return 128 + mid;
         if (code < cp) a = mid + 1;
         else b = mid;
@@ -33,28 +86,40 @@ static uint16_t glyph(unsigned cp) {
 
 static unsigned latinPos(int ch) { return latin + (ch - 32) * 257; }
 
-void View::setTask(const char *utf8) {
+static unsigned lcdGlyph(unsigned cp){
+    if(cp>=32 && cp<127)return cp;
+    for(unsigned i=0;i<lcdCount;i++){
+        unsigned pos=lcdCodes+2*i;
+        if(cp==unsigned(at(pos)|(at(pos+1)<<8)))return 128+i;
+    }
+    return '?';
+}
+
+static unsigned nextCode(const uint8_t *&p){
+    unsigned cp=*p++;
+    if(cp<128)return cp;
+    int n=cp>=240?3:cp>=224?2:1;
+    cp&=0x3f>>n;
+    while(n--){
+        if((*p&0xc0)!=0x80)return '?';
+        cp=(cp<<6)|(*p++&63);
+    }
+    return cp;
+}
+void View::setTask(const char *utf8,bool monospace,bool lcdText) {
+    mono=monospace;
     length = width = 0;
     auto p = reinterpret_cast<const uint8_t *>(utf8);
     while (*p && length < 300) {
-        unsigned cp = *p++;
-        if (cp >= 128) {
-            int n = cp >= 240 ? 3 : cp >= 224 ? 2 : 1;
-            cp &= 0x3f >> n;
-            while (n && (*p & 0xc0) == 0x80) {
-                cp = (cp << 6) | (*p++ & 63);
-                --n;
-            }
-            if (n) cp = '?';
-        }
-        uint16_t index = glyph(cp);
+        unsigned cp=nextCode(p);
+        uint16_t index = lcdText?lcdGlyph(cp):glyph(cp);
         task[length++] = {index, uint16_t(width)};
-        width += index < 128 ? at(latinPos(index)) : 12;
+        width += lcdText ? (index<128?10:18) : index < 128 ? (mono?7:at(latinPos(index))) : 12;
     }
 }
 
-int View::offset(uint32_t elapsed) const {
-    int extra = width - (state <= Working ? 171 : 168);
+int View::offset(uint32_t elapsed,int span) const {
+    int extra = width - (span ? span : state == Idle ? 171 : 168);
     if (extra <= 0) return 0;
     int travel = (extra + 10) * 50;
     int t = int(elapsed % (travel + 2400)) - 1200;
@@ -71,6 +136,35 @@ static uint16_t mix(uint16_t a, uint16_t b, int opacity) {
     uint32_t z = (uint32_t(b) | (uint32_t(b) << 16)) & 0x07e0f81f;
     uint32_t v = (x + (((z - x) * ((opacity + 4) >> 3)) >> 5)) & 0x07e0f81f;
     return v | (v >> 16);
+}
+
+// Keep 8-bit coverage until the final RGB565 rounding, including on inverse LCD text.
+static uint16_t textMix(uint16_t paper,uint16_t ink,unsigned alpha){
+    if(!alpha)return paper;
+    if(alpha==255)return ink;
+    return blend(paper,ink,alpha+(alpha>>7));
+}
+
+static uint16_t cjkRow(const uint8_t *bits,int y){
+    if(y<0 || y>=12)return 0;
+    int i=y*12/8;
+    return ((bits[i]<<8|bits[i+1])>>(y%2?0:4))&0xfff;
+}
+
+// Fill only the inside of diagonal steps. Never erode a one-pixel stroke
+// or blur two parallel strokes into each other. Outside the cell is blank.
+static void chinese(uint16_t *out,const uint8_t *bits,int row,int start,int end,int scale,uint16_t ink){
+    int y=row/scale;
+    unsigned above=cjkRow(bits,y-1),mid=cjkRow(bits,y),below=cjkRow(bits,y+1);
+    for(int i=start;i<end;i++){
+        unsigned p=0x800>>(scale==2?i/2:i);
+        if(mid&p){out[i-start]=ink;continue;}
+        bool up=above&p,down=below&p,left=mid&(p<<1),right=mid&(p>>1);
+        if(up==down || left==right)continue;
+        if((up?above:below)&(left?p<<1:p>>1))continue;
+        if(scale==2 && ((i%2!=right)||(row%2!=down)))continue;
+        out[i-start]=textMix(out[i-start],ink,scale==2?184:56);
+    }
 }
 
 struct Line {
@@ -101,28 +195,118 @@ struct Line {
         image({latinPos(ch)+1, 16, 16}, x, top, ink);
     }
 
-    void ticker(const View &v, int x, int top, int span, int scroll, uint16_t ink) {
-        if (y < top || y >= top + 16) return;
+    void ticker(const View &v, int x, int top, int span, int scroll, uint16_t ink, int scale=1) {
+        int row=y-top;
+        if (row<0 || row>=16*scale) return;
         for (int i = 0; i < v.length; ++i) {
-            int left = x + v.task[i].x - scroll;
+            int left = x + v.task[i].x*scale - scroll;
             if (left >= x + span) break;
-            if (left + 16 <= x) continue;
             int ch = v.task[i].index;
+            int width=(ch>=128?12:v.mono?7:16)*scale;
+            int advance=(i+1<v.length?v.task[i+1].x:v.width)-v.task[i].x;
+            int start=max(0,x-left),end=min(advance*scale,x+span-left);
+            if(start>=end)continue;
             if (ch < 128) {
-                int skip = max(0, x-left);
-                unsigned pos = latinPos(ch) + 1 + (y-top)*16 + skip;
-                image({pos, 16-skip, 1}, left+skip, y, ink, x+span);
-            } else if (y >= top+2 && y < top+14) {
-                unsigned p = cjk + (ch-128)*20 + 2;
-                int rowBit = (y-top-2)*12;
-                for (int j = max(0, x-left); j < 12 && left+j < x+span; ++j) {
-                    int bit = rowBit+j;
-                    if (at(p + bit/8) & (128 >> (bit%8))) px[left+j] = ink;
+                unsigned pos;
+                if(scale==1)pos=(v.mono?monoSmall+(ch-32)*112:latinPos(ch)+1)+row*width;
+                else pos=(v.mono?monoDouble:latinDouble)+((ch-32)*32+row)*width/2;
+                for(int j=start;j<end;j++){
+                    unsigned a=at(pos+(scale==2?j/2:j));
+                    if(scale==2)a=((j&1)?a&15:a>>4)*17;
+                    if(a)px[left+j]=textMix(px[left+j],ink,a);
                 }
+            } else if(row>=2*scale && row<14*scale) {
+                const uint8_t *bits=bitmap(ch-128);
+                if(bits)chinese(px+(left+start),bits,row-2*scale,start,end,scale,ink);
             }
         }
     }
 };
+
+void View::labelRow(uint16_t *pixels,int y,int span,uint16_t ink,uint16_t bg,int scale,int scroll) const {
+    std::fill_n(pixels,span,bg);
+    Line{pixels,y}.ticker(*this,0,0,span,scroll,ink,scale);
+}
+
+void View::lcdRow(uint16_t *out,int y,int span,const uint16_t *ramp) const {
+    for(int i=0;i<length;i++){
+        int x=task[i].x,ch=task[i].index;
+        bool cn=ch>=128;
+        int pitch=cn?18:10;
+        if(x+pitch>span)break;
+        digitRow(out+x,cn?lcdChinese:lcdText,ch-(cn?128:32),pitch,20,y,ramp);
+    }
+}
+
+void lcdNumberRow(uint16_t *out,int digit,int row,const uint16_t *ramp){
+    digitRow(out,lcdMetric,digit,14,26,row,ramp);
+}
+
+void LargeLine::set(const char *value,Face face){
+    const bool hero=face==Face::Hero;
+    if(hero && strlen(value)>4)face=Face::Rate;
+    const unsigned bases[]={pulseLabel,pulseMetric,pulseRate,pulseHero};
+    const uint8_t heights[]={22,26,40,54};
+    const char digits[]="0123456789.KM%-/";
+    const unsigned base=bases[int(face)];
+    // Keep the same write window when switching to a smaller font.
+    height=hero?54:heights[int(face)];
+    gap=face==Face::Hero?3:face==Face::Label?1:2;
+    auto p=reinterpret_cast<const uint8_t *>(value);
+    while(*p && n<24){
+        unsigned cp=nextCode(p);
+        unsigned id=lcdGlyph(cp);
+        Cell c;
+        if(face==Face::Label && id>=128)c={lcdChinese+180*(id-128),18,20};
+        else{
+            if(face!=Face::Label){
+                const char *d=cp<128?strchr(digits,cp):nullptr;
+                id=d?unsigned(d-digits):14; // em dash or unavailable reading
+            }else id-=32;
+            unsigned off=base+id*2;
+            unsigned pos=base+at(off)+(at(off+1)<<8);
+            c={pos+1,at(pos),heights[int(face)]};
+        }
+        if(width+gap+c.w>720)break;
+        width+=c.w+(n?gap:0);
+        cells[n++]=c;
+    }
+}
+void LargeLine::setWord(int job){
+    const auto &m=pulseWords[job];
+    n=1;width=m.w;height=m.h;
+    cells[0]={m.pos,uint8_t(width),uint8_t(height)};
+}
+void LargeLine::row(uint16_t *out,int y,int span,int align,const uint16_t *ramp) const {
+    std::fill_n(out,span,0);
+    uint16_t *dst=out+max(0,span-width)*align/2;
+    uint16_t *src=width>span?out+240:dst;
+    if(width>span)std::fill_n(src,width,0);
+    for(int i=0,x=0;i<n;i++){
+        auto &c=cells[i];
+        int row=y-(height-c.h)/2;
+        if(row>=0 && row<c.h)digitRow(src+x,c.pos,0,c.w,c.h,row,ramp);
+        x+=c.w+gap;
+    }
+    // Fit long numbers to their own column without clipping the last digit.
+    if(width>span)for(int i=0;i<span;i++){
+        int pos=((2*i+1)*width-span)*128/span;
+        dst[i]=blend(src[pos>>8],src[(pos>>8)+1],pos&255);
+    }
+}
+
+void titleRow(uint16_t *pixels,State state,int y,const int8_t *wave,uint16_t ink) {
+    Mask m=state==Working?waveWord:state==Approval?approve:state==Done?alert_done:error;
+    std::fill_n(pixels,200,0);
+    int row=y-(52-m.h)/2;
+    if(row<0 || row>=m.h)return;
+    unsigned pos=m.pos+row*m.w;
+    for(int x=0;x<m.w;x++){
+        uint16_t color=0xffff;
+        if(state==Working && y<wave[x])color=y<wave[x]-9?mix(0,ink,155):ink;
+        pixels[x]=textMix(0,color,at(pos+x));
+    }
+}
 
 unsigned tickOffset(int index) {
     const unsigned addr=ticks+index*2;
@@ -135,9 +319,34 @@ unsigned tickSpan(unsigned pos,int &x,int &y,int &width,uint16_t *buf,uint16_t i
     return pos;
 }
 
-uint8_t digitAlpha(int digit,int x,int y) {
-    uint8_t byte=at(drums+digit*520+y*13+x/2);
-    return (x&1)?byte&15:byte>>4;
+unsigned clockDigit(char ch,bool stacked) {
+    return ch>='0' && ch<='9'?clockOffsets[(stacked?0:10)+ch-'0']:0;
+}
+
+unsigned clockRow(unsigned pos,uint16_t *out,int width,const uint16_t *ramp) {
+    if(!pos){std::fill_n(out,width,0);return 0;}
+    for(int x=0;x<width;){
+        const unsigned b=at(pos++);
+        const int n=b<144?int(b%72)+1:1;
+        std::fill_n(out+x,min(n,width-x),ramp[b<72?0:b<144?15:b&15]);
+        x+=n;
+    }
+    return pos;
+}
+
+unsigned digitFace(int pitch,int height){
+    return drumOffset(pitch,height);
+}
+
+void digitRow(uint16_t *out,unsigned face,int digit,int pitch,int height,int row,const uint16_t *ramp){
+    // Odd pitches have alternate rows starting in the low nibble.
+    int start=(digit*height+row)*pitch;
+    for(int i=0;i<pitch;i++){
+        unsigned byte=at(face+(start+i)/2);
+        // Decimal cells overlap the padding of their neighbours.
+        unsigned a=(start+i)&1?byte&15:byte>>4;
+        if(a)out[i]=ramp[a];
+    }
 }
 
 void View::pulseRow(uint16_t *pixels,int y,int scroll,uint16_t ink) const {

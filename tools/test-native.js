@@ -25,10 +25,19 @@ for(const [i,{page,status}] of sequence(now).entries()){
     fs.writeFileSync(file,Buffer.concat(chunks.map(chunk=>chunk.subarray(7))));
   } else fs.writeFileSync(theme,regionFrame(rgb565(renderTheme('terminal',page,s,at)),null));
 }
-for (const [name,args] of Object.entries({test_fade:[],test_offline_clock:[],test_theme_fade:[theme],test_dot_motion:dots})) {
+const suites={test_fade:[],test_offline_clock:[],test_theme_fade:[theme],test_dot_motion:dots,test_link_recovery:[]};
+const include=path.join(root,'.pio','libdeps','mg01','ArduinoJson','src');
+if (process.argv.includes('--panel') || fs.existsSync(path.join(include,'ArduinoJson.h'))) {
+  suites.test_retro=[];
+  suites.test_pulse_large=[];
+}
+for (const [name,args] of Object.entries(suites)) {
   const bin=path.join(out,name+(process.platform==='win32'?'.exe':''));
   const opts={cwd:root,stdio:'inherit',windowsHide:true};
-  execFileSync(process.env.CXX||'clang++',['-std=c++17','-O2','tools/'+name+'.cpp','-o',bin],opts);
+  const cxx=process.env.CXX||'clang++';
+  const flags=path.basename(cxx).match(/^zig(\.exe)?$/i)?['c++']:[];
+  if (name==='test_retro'||name==='test_pulse_large')flags.push('-I',include,'src/display.cpp');
+  execFileSync(cxx,[...flags,'-std=c++17','-O2','-UNDEBUG','tools/'+name+'.cpp','-o',bin],opts);
   execFileSync(bin,args,opts);
   console.log(name+' passed');
 }

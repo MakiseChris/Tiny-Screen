@@ -95,7 +95,7 @@ test('settings are local, reject foreign writes and issue real PNG previews',asy
     headers:{'Content-Type':'application/json','X-TinyScreen':'settings',...headers},body:JSON.stringify(body)});
   assert.equal((await fetch(base+'/settings')).status,200);
   const {config,device}=await (await fetch(base+'/manage/state')).json();
-  assert.equal(config.city,'大连');
+  assert.equal(config.city,'北京');
   assert.equal(device,null);
   assert.equal((await request('config',config,{Origin:'https://example.org'})).status,403);
   assert.equal((await request('config',config,{'X-TinyScreen':''})).status,403);
@@ -122,9 +122,9 @@ test('clock previews are drafts, saving applies each style and Pulse can be rest
     headers:{'Content-Type':'application/json','X-TinyScreen':'settings'},body:JSON.stringify(data)});
   const {config,clockStyles}=await state();
   t.after(async()=>{await post('config',config);});
-  assert.deepEqual(clockStyles.map(s=>s.id),['pulse','retro','dots','terminal']);
+  assert.deepEqual(clockStyles.map(s=>s.id),['pulse','pulseLarge','pulseMono','retro','retroLarge','terminal']);
   let saved=config;
-  for(const clockStyle of ['retro','dots','terminal','pulse']){
+  for(const clockStyle of ['retro','retroLarge','retro','terminal','pulseMono','pulseLarge','pulse']){
     const draft={...config,clockStyle};
     const preview=await post('preview',{page:'clock',config:draft});
     assert.equal(preview.headers.get('content-type'),'image/png');
@@ -133,6 +133,12 @@ test('clock previews are drafts, saving applies each style and Pulse can be rest
     assert.deepEqual((await state()).config,saved);
     assert.equal((await post('config',draft)).status,200);
     assert.deepEqual((await state()).config,draft);
+    if(['retroLarge','retro','pulseLarge'].includes(clockStyle)){
+      const snapshot=await (await fetch(base+'/api/status',{headers:{'X-TinyScreen-Mode':'poll'}})).json();
+      assert.equal(snapshot.status.theme,clockStyle);
+      assert.equal(snapshot.status.stats,undefined);
+      assert.equal((await poll()).theme,undefined);
+    }
     saved=draft;
   }
   assert.equal((await post('config',{...config,clockStyle:'unknown'})).status,400);
@@ -186,7 +192,16 @@ test('built ESP8266 image matches the atlas and eboot CRC', {skip: !fs.existsSyn
   const bin = Buffer.from(await response.arrayBuffer());
   assert.equal(bin[0], 0xe9);
   assert.equal(bin.readUInt32LE(4112), bin.length);
-  assert.ok(bin.includes(fs.readFileSync(path.join(__dirname, '../firmware/src/atlas.bin'))));
+  const [build]=(await (await fetch(base+'/flash/manifest.json')).json()).builds;
+  const atlas=fs.readFileSync(path.join(__dirname, '../firmware/src/atlas.bin'));
+  const resource=build.parts[1];
+  assert.equal(resource.offset,0x140000);
+  const font=Buffer.from(await (await fetch(base+'/flash/'+resource.path)).arrayBuffer());
+  assert.equal(font.length,19714*20);
+  const start=atlas.indexOf(font);
+  assert.ok(start>0 && !bin.includes(font));
+  assert.ok(bin.includes(Buffer.concat([atlas.subarray(0,start),atlas.subarray(start+font.length)])));
+  assert.ok(bin.length<0x100000 && resource.offset+font.length<=0x200000);
   const expected = bin.readUInt32LE(4116);
   bin.fill(0, 4112, 4120);
   let crc = 0xffffffff;

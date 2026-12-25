@@ -16,7 +16,7 @@ async function smoke() {
   assert.equal(process.execPath,path.join(__dirname,'New PC','engine','node.exe'));
   for(const file of ['project.txt','engine/.runtime','engine/firmware/private','engine/.env','engine/firmware/.pio'])
     assert.ok(!fs.existsSync(path.resolve(engine, '..', file)),file);
-  for(const file of ['lib/dashboard.js','notify_glance.js','Node-LICENSE.txt','LICENSE','THIRD-PARTY-NOTICES.md','firmware/licenses/WebSockets.txt','tools/Start-TinyScreen.ps1',
+  for(const file of ['lib/dashboard.js','lib/settings-preview.wasm','firmware/src/atlas.bin','notify_glance.js','Node-LICENSE.txt','LICENSE','THIRD-PARTY-NOTICES.md','firmware/licenses/WebSockets.txt','tools/Start-TinyScreen.ps1',
     'tools/Install-TinyScreen.ps1','node_modules/@napi-rs/canvas-win32-x64-msvc/icudtl.dat'])
     assert.ok(fs.existsSync(path.join(engine,file)),file);
   const defaults = offline({action:'state'});
@@ -56,7 +56,7 @@ async function smoke() {
       await sleep(150);
     }
     assert.equal((await (await fetch(base+'/health')).json()).pid,server.pid);
-    for (const route of ['/','/settings','/access.html','/manage/access','/flash/','/flash/tools/install-button.js','/flash/TinyScreen-MG01.bin']) {
+    for (const route of ['/','/settings','/access.html','/manage/access','/flash/','/flash/tools/install-button.js','/flash/TinyScreen-MG01.bin','/flash/TinyScreen-CJK.bin']) {
       const res=await fetch(base+route);
       assert.ok(res.ok,route);
       assert.ok((await res.arrayBuffer()).byteLength>100);

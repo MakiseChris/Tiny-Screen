@@ -9,15 +9,35 @@ const {render,strips,fadeFrame}=require('../lib/screen');
 test('offline weather follows the configured city and weather switch',()=>{
   const d=new Dashboard();
   d.config=structuredClone(defaults);
+  assert.equal(d.config.city,'北京');
+  assert.equal(settings({...d.config,city:undefined}).city,'北京');
+  assert.equal(settings({...d.config,city:'上海'}).city,'上海');
+  assert.equal(require('../lib/scene-test').sequence(1000).find(s=>s.page.id==='weather').page.data.city,'北京');
   assert.equal(d.clockWeather(1000),false);
   d.config.pages.find(p=>p.id==='weather').enabled=true;
-  assert.deepEqual(d.clockWeather(1000),{city:'大连',lat:38.914,lon:121.615});
+  assert.deepEqual(d.clockWeather(1000),{city:'北京',lat:39.9042,lon:116.4074});
   d.config.city='上海';
   assert.equal(d.clockWeather(1000),false);
   d.metrics.cache.weather={city:'上海',lat:31.2,lon:121.5,temp:7,code:2,at:1000};
   assert.deepEqual(d.clockWeather(91000),{city:'上海',lat:31.2,lon:121.5,temp:7,code:2,age:90});
   d.config.pages.find(p=>p.id==='weather').enabled=false;
   assert.equal(d.clockWeather(91000),false);
+});
+
+test('default forecast uses the same Beijing coordinates as the offline clock',async t=>{
+  const {forecast}=require('../lib/metrics');
+  const request=t.mock.method(globalThis,'fetch',async url=>{
+    const u=new URL(url);
+    assert.equal(u.hostname,'api.open-meteo.com');
+    assert.equal(u.searchParams.get('latitude'),'39.9042');
+    assert.equal(u.searchParams.get('longitude'),'116.4074');
+    return {ok:true,json:async()=>({current:{temperature_2m:12,weather_code:0},
+      daily:{temperature_2m_max:[17],temperature_2m_min:[6],precipitation_probability_max:[0]}})};
+  });
+  for(const city of [defaults.city,'北京市','Beijing']){
+    assert.equal((await forecast(city)).city,city);
+  }
+  assert.equal(request.mock.callCount(),3);
 });
 
 test('settings validate limits, order and night hours across midnight',()=>{

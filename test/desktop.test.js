@@ -8,6 +8,46 @@ const { Dashboard, defaults } = require('../lib/dashboard');
 const { edit } = require('../tools/desktop-settings');
 const { binding, update } = require('../tools/agent-hooks');
 const { locations } = require('../lib/paths');
+const { settingsPreview } = require('../lib/settings-preview');
+const { createCanvas,loadImage } = require('@napi-rs/canvas');
+
+test('firmware previews follow the selected theme, draft text and local LCD animation',async()=>{
+  const now=95000; // Start at the neutral pose, independent of local time zone.
+  const draft={...defaults,clockStyle:'retro'};
+  const snap=(page,config=draft,time=now)=>settingsPreview(config,page,null,time);
+  const working=snap('working');
+  const ctx=createCanvas(240,240).getContext('2d');
+  ctx.drawImage(await loadImage(working),0,0);
+  // Compensated LCD paper, viewfinder bracket and a filled quota segment.
+  const pixel=(x,y)=>Array.from(ctx.getImageData(x,y,1,1).data);
+  assert.deepEqual(pixel(32,62),[16,32,8,255]);
+  assert.deepEqual(pixel(84,197),pixel(32,62));
+  assert.deepEqual(pixel(39,63),[132,174,74,255]);
+  assert.ok(!working.equals(snap('working',draft,now+960)));
+  assert.ok(!working.equals(snap('working',{...draft,labels:{...draft.labels,working:'处理中'}})));
+  for(const clockStyle of ['pulse','pulseLarge','pulseMono','terminal','retro','retroLarge']){
+    for(const page of [...draft.pages.map(p=>p.id),...Object.keys(draft.labels)]){
+      const png=snap(page,{...draft,clockStyle});
+      assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[240,240]);
+    }
+  }
+  assert.ok(working.equals(snap('working')));
+  for(const page of [...draft.pages.map(p=>p.id),...Object.keys(draft.labels)]){
+    const original=snap(page);
+    assert.ok(!original.equals(snap(page,{...draft,clockStyle:'retroLarge'})),page);
+    assert.ok(original.equals(snap(page)),page);
+  }
+  assert.ok(!snap('clock',defaults).equals(snap('clock',{...defaults,clockStyle:'pulseMono'})));
+  const large={...defaults,clockStyle:'pulseLarge'};
+  for(const page of ['working','input','clock','weather','network','codex','agy','done','error']){
+    const original=snap(page,defaults);
+    assert.ok(!original.equals(snap(page,large)),page);
+    assert.ok(original.equals(snap(page,defaults)),page);
+  }
+  assert.ok(!snap('working',large).equals(snap('working',large,now+500)));
+  const network=down=>settingsPreview(draft,'network',{down,up:0,trend:[down]},now);
+  assert.ok(!network(0).equals(network(123456)));
+});
 
 function fixture(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tinyscreen-display-'));

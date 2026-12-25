@@ -90,14 +90,26 @@ namespace TinyScreen
     public class Theme { public string id { get; set; } public string name { get; set; } }
     public class Instance { public int pid { get; set; } public string entry { get; set; } }
 
+    public class UsageDay
+    {
+        public string day { get; set; }
+        public string agent { get; set; }
+        public long input { get; set; }
+        public long output { get; set; }
+        public long ms { get; set; }
+    }
+
     public class State
     {
+        public UsageDay[] statistics { get; set; }
         public Settings config { get; set; }
         public Settings defaults { get; set; }
         public int brightness { get; set; }
         public Theme[] clockStyles { get; set; }
+        public Dictionary<string,bool> sources { get; set; }
         public Device device { get; set; }
         public string screenIp { get; set; }
+        public string linkState { get; set; }
         public Progress update { get; set; }
         public bool writingNetwork { get; set; }
         public Instance service { get; set; }

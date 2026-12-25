@@ -8,10 +8,11 @@ const {dotPaths,movingDots,slideOffset}=require('../lib/dots');
 const {rgb565,regionFrame}=require('../lib/screen');
 const {sequence}=require('../lib/scene-test');
 
-test('only four themes remain and retired selections keep the rest of the settings',()=>{
-  assert.deepEqual(clockStyles.map(x=>x.id),['pulse','retro','dots','terminal']);
+test('available clock styles and retired selections keep the rest of the settings',()=>{
+  assert.deepEqual(clockStyles.map(x=>x.id),['pulse','pulseLarge','pulseMono','retro','retroLarge','terminal']);
   const config={...defaults,clockStyle:'aurora',brightness:43,city:'成都'};
   assert.deepEqual(settings(config),{...config,clockStyle:'pulse'});
+  assert.deepEqual(settings({...config,clockStyle:'dots'}),{...config,clockStyle:'pulseMono'});
 });
 
 test('all dot pages and paths stay inside the 20px margin',()=>{

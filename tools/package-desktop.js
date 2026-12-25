@@ -36,8 +36,10 @@ function prepare(dest, license) {
     'tools/desktop-settings.js','tools/test-scenes.js','tools/agent-hooks.js'];
   for (const name of scripts) copy(path.join(root,name), name);
   files('lib', name => /^lib\/[^/]+\.js$/.test(name));
+  for (const name of ['lib/settings-preview.wasm','firmware/src/atlas.bin'])
+    copy(path.join(root,name),name);
   files('public', name => /^public\/[^/]+\.(?:html|css|js|json)$/.test(name) ||
-    /^public\/flash\/(?:index\.html|manifest\.json|preview\.png|TinyScreen-MG01\.bin)$/.test(name));
+    /^public\/flash\/(?:index\.html|manifest\.json|preview\.png|TinyScreen-MG01\.bin|TinyScreen-CJK\.bin)$/.test(name));
   files('firmware/licenses', name => /(?:license|\.txt$)/i.test(name));
   const publicBin = fs.readFileSync(path.join(engine, 'public/flash/TinyScreen-MG01.bin'));
   const key = path.join(root,'firmware/private/control.key');

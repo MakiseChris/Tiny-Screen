@@ -34,7 +34,7 @@ npm run firmware:build
 npm run test:release
 ```
 
-第一条命令在电脑上验证转场、离线时钟、主题和点阵运动。后两条命令编译通用镜像，校验烧录页和固件，再运行完整测试。首次构建需要下载工具链和依赖。固件升级时先改 [version.h](firmware/src/version.h)，执行 `node tools/firmware.js sync` 更新烧录清单后重新构建。请关注程序区和 1 MiB OTA 上限，两种构建都要留出空间。
+第一条命令在电脑上验证转场、离线时钟、连接恢复和旧版主题。通用固件编译后再执行 `npm run test:native -- --panel`，还会使用 ArduinoJson 运行掌机与 Pulse 大字的局部刷新和圆环间距测试。使用 Zig 0.13.0 时，`CXX` 可设置为 Zig 可执行文件的路径。布局变更后按[预览说明](docs/GLYPHS.md)重建 WebAssembly 和示例图。首次构建需要下载工具链和依赖。固件升级时先改 [version.h](firmware/src/version.h)，执行 `node tools/firmware.js sync` 更新烧录清单后重新构建。请关注程序区和 1 MiB OTA 上限，两种构建都要留出空间。
 
 如需验证配对版，在独立工作副本按[配对步骤](firmware/README.md#可选的个人配对版)生成自己的密钥并编译。不要把配对版镜像放到网页或公共下载中。请在备用设备上测试 USB 恢复、首次配网、访问码更换、掉线重连、提醒清除和提前备份后的 OTA。
 

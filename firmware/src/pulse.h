@@ -6,7 +6,7 @@
 #include <cstring>
 
 namespace pulse {
-enum Mode { Off, Work, Network, Clock, Codex, Agent, Weather, Approval, Done, Error, Quiet };
+enum Mode { Off, Work, Network, Clock, Codex, Agent, Weather, Approval, Done, Error, Quiet, Summary };
 constexpr float Tau=6.2831853f;
 constexpr uint16_t White=0xf7bf, Gray=0xa535, Dim=0x3186;
 inline uint16_t color(unsigned hex) {
@@ -20,10 +20,7 @@ struct HeaderBars {
     static constexpr int X=15,Y=14,W=14,H=16;
     uint16_t halves[3][8];
     static uint16_t blend(uint16_t a,uint16_t b,int weight){
-        auto channel=[=](int shift,int mask){
-            return ((((a>>shift)&mask)*(256-weight)+((b>>shift)&mask)*weight+128)>>8)<<shift;
-        };
-        return channel(11,31)|channel(5,63)|channel(0,31);
+        return screen::blend(a,b,weight);
     }
     HeaderBars(uint32_t now,uint16_t ink){
         // Unsigned phase wraps smoothly with millis(). One turn is ~1047 ms.
@@ -39,10 +36,10 @@ struct HeaderBars {
         for(int i=0;i<3;i++)std::fill_n(out+5*i,3,halves[i][y<8?7-y:y-8]);
     }
     template<class Panel>
-    void draw(Panel &lcd,uint16_t *buf) const {
+    void draw(Panel &lcd,uint16_t *buf,int x=X) const {
         for(int y=0;y<H;y++)row(buf+y*W,y);
         lcd.startWrite();
-        lcd.setAddrWindow(X,Y,W,H);
+        lcd.setAddrWindow(x,Y,W,H);
         lcd.pushPixels(buf,W*H);
         lcd.endWrite();
     }
@@ -63,6 +60,7 @@ struct Sample {
     Mode mode=Off;
     uint16_t ink=0;
     int pct=0,sec=0,weather=0,dot=0;
+    bool stacked=false,large=false;
     char rates[2][7]={};
     uint8_t bars[42]={};
 };
@@ -166,7 +164,7 @@ struct Player {
     char old[2][7]={};
     uint8_t previous[42]={};
     int tick=-1,fill=-1,shown=-1,refine=60,arrowPhase=-1;
-    bool rolling=false,first=true;
+    bool rolling=false,first=true,readingChanged=false;
 
     void update(const Sample &s,uint32_t now,bool reset) {
         if (reset || sample.mode!=s.mode) {
@@ -182,6 +180,7 @@ struct Player {
             memcpy(old,sample.rates,sizeof old);
             memcpy(previous,sample.bars,sizeof previous);
             changed=now;
+            readingChanged=true;
             rolling=true;
         }
         if(sample.ink!=s.ink) fill=shown=arrowPhase=-1;
@@ -294,6 +293,8 @@ struct Player {
                 int pitch,int h,int width,float progress,uint16_t ink) {
         uint16_t ramp[16];
         palette(ink,ramp);
+        const unsigned face=screen::digitFace(pitch,h);
+        if(!face)return;
         int count=strlen(value),shift[7]={},codes[2][7]={};
         int gap=strchr(value,'.')?pitch/2:0;
         for(int j=0;j<count;j++) {
@@ -310,13 +311,9 @@ struct Player {
             for(int j=0;j<count;j++){
                 int row=y-shift[j],code=codes[row<0][j];
                 if(code<0) continue;
-                int top=(row<0?row+h:row)*40/h;
                 int x0=(width-count*pitch+gap)/2+j*pitch;
                 if(gap && j>=count-2) x0-=j==count-2?gap/2:gap;
-                for(int x=0;x<pitch;x++){
-                    int alpha=screen::digitAlpha(code,x*26/pitch,top);
-                    if(alpha) buf[x0+x]=ramp[alpha];
-                }
+                screen::digitRow(buf+x0,face,code,pitch,h,row<0?row+h:row,ramp);
             }
             lcd.pushPixels(buf,width);
         }
@@ -342,7 +339,7 @@ struct Player {
         const float age=(now-started)*.001f,t=fmodf(age,600.f);
         float p=clamp((now-changed)/340.f);
         if(s.mode!=Quiet){
-            if(includeHeader)HeaderBars(now,s.ink).draw(lcd,buf);
+            if(includeHeader)HeaderBars(now,s.ink).draw(lcd,buf,s.stacked?199:HeaderBars::X);
             if(s.dot) {
                 band.clear();
                 int r=5+int(2*sinf(t*6));
@@ -355,7 +352,25 @@ struct Player {
         }
         if(s.mode==Clock){
             int phase=std::min(9,int((now-changed)/100));
-            if(tick!=s.sec*10+phase){
+            if(s.stacked && tick!=s.sec*10+phase){
+                tick=s.sec*10+phase;
+                // Stream narrow rows directly. The horizontal band is only 92 pixels tall.
+                lcd.startWrite();
+                lcd.setAddrWindow(160,17,24,206);
+                int row=0;
+                for(int i=0;i<60;i++){
+                    int y=(i*204+29)/59,delta=i-s.sec;
+                    int w=delta==0?23:i%5?6:13;
+                    if(delta>0 && delta<=4)w+=std::max(0,10-abs(delta*3-phase)*2);
+                    std::fill_n(buf,24,0);
+                    for(;row<y;row++)lcd.pushPixels(buf,24);
+                    std::fill_n(buf+12-w/2,w,delta==0?White:delta<0?s.ink:Dim);
+                    lcd.pushPixels(buf,24);
+                    lcd.pushPixels(buf,24);
+                    row+=2;
+                }
+                lcd.endWrite();
+            }else if(tick!=s.sec*10+phase){
                 tick=s.sec*10+phase;
                 band.clear();
                 for(int i=0;i<60;i++){
@@ -369,17 +384,19 @@ struct Player {
                 band.box(1,25,8,8,phase<5?1:3);
                 band.flush(lcd,buf,115,74,10,34,s.ink);
             }
-            if(rolling){
+            if(rolling && (!s.large || readingChanged)){
                 int prior=(s.sec+59)%60;
                 char v[]={char('0'+s.sec/10),char('0'+s.sec%10),0};
                 char before[]={char('0'+prior/10),char('0'+prior%10),0};
-                number(lcd,buf,205,206,v,before,20,30,42,first?1:p,s.ink);
+                if(s.large)screen::largeText(lcd,buf,v,160,205,67,s.ink,2,screen::Face::Rate);
+                else number(lcd,buf,s.stacked?207:205,s.stacked?209:206,v,before,20,30,42,first?1:p,s.ink);
             }
         }else if(s.mode==Network){
-            if(rolling){
+            if(rolling && (!s.large || readingChanged)){
                 for(int i=0;i<2;i++){
                     int pitch=std::min(26,int(126/std::max(size_t(1),strlen(s.rates[i]))));
-                    number(lcd,buf,111,67+i*48,s.rates[i],old[i],pitch,40,128,p,White);
+                    if(s.large)screen::largeText(lcd,buf,s.rates[i],38,64+i*51,124,White,2,screen::Face::Rate);
+                    else number(lcd,buf,111,67+i*48,s.rates[i],old[i],pitch,40,128,p,White);
                 }
             }
             if(rolling){
@@ -402,12 +419,15 @@ struct Player {
                 mark(lcd,refine,refine<goal?s.ink:Dim);
             if(value!=shown){
                 char label[6];snprintf(label,sizeof label,"%d%%",value);
-                number(lcd,buf,120,117,label,label,30,44,120,1,White);
+                // Keep the entire erase window clear of the long dial ticks.
+                // 0..99% fit at native width. Only 100% needs horizontal fitting.
+                if(s.large)screen::largeText(lcd,buf,label,69,119,102,White,1,screen::Face::Rate);
+                else number(lcd,buf,120,117,label,label,30,44,120,1,White);
                 shown=value;
             }
         }else if(s.mode==Done){
             done(lcd,buf,age);
-        }else if(s.mode!=Quiet){
+        }else if(s.mode!=Quiet && s.mode!=Summary){
             float compact=s.mode==Work?info.amount(now):0;
             // Approval changes only four times per second.
             if(s.mode!=Approval || arrowPhase!=int(t*4)){
@@ -423,6 +443,7 @@ struct Player {
                 }
             }
         }
+        readingChanged=false;
         rolling=!first && p<1;
         first=false;
         last=now;

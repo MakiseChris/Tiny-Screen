@@ -133,26 +133,62 @@ test('Pulse uses real quota windows, thresholds, weather and custom headlines',(
   assert.equal(b[1],1);
 });
 
-test('working info waits a page, rotates by configured seconds and pauses for prompts',()=>{
+test('Pulse keeps both counters visible and clips moving water to the working glyphs',()=>{
+  const d=new Dashboard(),sent=[],ws={readyState:1,send:p=>sent.push(p)};
+  d.hello(ws,{regions:1,pulse:1,themes:1,infoRow:1});
+  const task={state:'working',agent:'codex',elapsed:84,startedAt:1};
+  const status=()=>d.status(task);
+  const push=now=>d.push(ws,status(),false,now);
+  const rows=(y,end)=>ws.last.pixels.slice(y*240,end*240);
+  push(100);
+  const empty=rows(36,125);
+  d.metrics.cache.codex={at:100,windows:[{label:'5H',pct:0}]};
+  task.usage={input:32500,output:1840,cache:26000};
+  push(1000);
+  const stats=rows(36,125),mask=rows(126,190);
+  const alpha=ws.last.work.mask.getContext('2d').getImageData(0,0,216,64).data;
+  assert.notDeepEqual(stats.slice(0,30*240),empty.slice(0,30*240));
+  for(const x of [15,125]){
+    const counter=buf=>buf.slice(40*240,62*240).filter((_,i)=>i%240>=x && i%240<x+100);
+    assert.notDeepEqual(counter(stats),counter(empty));
+  }
+  for(const now of [1540,8100,12100,16100]){
+    d.tickSlides([ws],status,now);
+    assert.deepEqual(rows(36,125),stats);
+    const frame=rows(126,190);
+    assert.ok(frame.every((pixel,i)=>{
+      const x=i%240-12,y=Math.floor(i/240);
+      return !pixel || (x>=0 && x<216 && alpha[(y*216+x)*4+3]>0);
+    }));
+    assert.equal(sent.at(-1)[1],0);
+  }
+  assert.notDeepEqual(rows(126,190),mask);
+  assert.equal(ws.rotation,null);
+  assert.ok(!sent.some(p=>p[0]===0x49));
+  d.push(ws,d.status({state:'your_turn',reason:'approval'}),true,17000);
+  const count=sent.length;
+  d.tickSlides([ws],status,17500);
+  assert.equal(sent.length,count);
+});
+
+test('legacy work uses only output, input and current quota, restarting after a prompt',()=>{
   const d=new Dashboard(),rows=[],ws={send:b=>{if(b[0]===0x49)rows.push(b)}};
   d.hello(ws,{regions:1,pulse:1,infoRow:1});
   d.config={...d.config,pages:d.config.pages.map(p=>({...p,enabled:p.id!=='agy',seconds:p.id==='network'?7:3}))};
-  const data={clock:true,codex:{windows:[{label:'5H',pct:78}]},network:{down:4521},agy:{},weather:{city:'大连',temp:3,code:0}};
-  d.metrics.pages=()=>data;
-  const work={state:'working',agent:'codex',startedAt:10};
+  d.metrics.cache.codex={at:1,windows:[{label:'5H',pct:78}]};
+  d.metrics.pages=()=>{throw Error('idle rotation must not be used')};
+  const work={state:'working',agent:'codex',startedAt:10,elapsed:200,usage:{output:9457,input:100000,cache:94000}};
   const push=(t,s=work)=>d.push(ws,d.status(s),false,t);
-  push(0);push(2999,{...work,task:'edit'});assert.equal(rows.length,0);
-  push(3000);assert.equal(ws.rotation.current,'codex');
+  push(0);push(2999,{...work,task:'edit'});assert.equal(rows.length,1);
+  push(3000);assert.equal(ws.rotation.current,'output');
   assert.equal(rows[0].length,1044);assert.ok(rows[0].subarray(4).some(Boolean));
-  push(6000);assert.equal(ws.rotation.current,'network');
-  push(12999);assert.equal(rows.length,2);
-  push(13000);assert.equal(ws.rotation.current,'weather');
+  push(8000);assert.equal(ws.rotation.current,'input');
+  push(11999);assert.equal(rows.length,2);
+  push(12000);assert.equal(ws.rotation.current,'quota');
   push(14000,{state:'your_turn',reason:'approval'});
   push(24000,{state:'your_turn',reason:'approval',prompt:'choice'});
-  assert.equal(ws.rotation,null);push(25000);push(27999);assert.equal(rows.length,3);
-  push(28000);assert.equal(ws.rotation.current,'codex');
-  d.metrics.pages=()=>({clock:true});push(29000);
-  assert.equal(rows.at(-1).length,1);
+  assert.equal(ws.rotation,null);push(25000);push(27999);assert.equal(rows.length,4);
+  push(28000);assert.equal(ws.rotation.current,'output');
   push(31000,{state:'error'});assert.equal(ws.rotation,null);
 });
 
@@ -234,20 +270,19 @@ test('4.5 streams task changes before committing the new status, including cache
 test('the working strip does not wait for the next one-second sample',()=>{
   const d=new Dashboard(),rows=[],ws={readyState:1,send:p=>{if(p[0]===0x49)rows.push(p)}};
   d.hello(ws,{regions:1,pulse:1,infoRow:1});
-  d.config=structuredClone(d.config);
-  d.config.pages.find(p=>p.id==='weather').enabled=true;
-  d.metrics.pages=()=>({network:{down:1024},weather:{city:'大连',code:0,temp:5}});
-  const status=()=>d.status({state:'working',agent:'codex',startedAt:1});
+  d.metrics.pages=()=>({network:{down:1024},weather:{city:'北京',code:0,temp:5}});
+  const status=()=>d.status({state:'working',agent:'codex',startedAt:1,elapsed:5,usage:{output:100,input:300,cache:100}});
   d.push(ws,status(),true,5);
   d.push(ws,status(),false,8004);
-  assert.equal(rows.length,0);
+  assert.equal(rows.length,1);
   d.tickSlides([ws],status,8010);
-  assert.equal(rows.length,1);
-  d.tickSlides([ws],status,8030);
-  assert.equal(rows.length,1);
-  d.tickSlides([ws],status,16020);
   assert.equal(rows.length,2);
-  assert.equal(ws.rotation.current,'weather');
+  assert.equal(ws.rotation.current,'input');
+  d.tickSlides([ws],status,8030);
+  assert.equal(rows.length,2);
+  d.tickSlides([ws],status,16020);
+  assert.equal(rows.length,3);
+  assert.equal(ws.rotation.current,'output');
 });
 
 test('custom clock styles validate, render compact full frames and send 1s deltas without local overlay',()=>{
@@ -257,7 +292,7 @@ test('custom clock styles validate, render compact full frames and send 1s delta
   assert.throws(()=>settings({...defaults,clockStyle:'unknown'}));
   const t0=new Date(2026,11,15,10,8,36).getTime();
   for(const style of ['retro','dots','terminal']){
-    assert.equal(settings({...defaults,clockStyle:style}).clockStyle,style);
+    assert.equal(settings({...defaults,clockStyle:style}).clockStyle,style==='dots'?'pulseMono':style);
     const {d,push}=device();
     d.config={...d.config,clockStyle:style};
     const [s1,full]=push({state:'idle'},t0,true);

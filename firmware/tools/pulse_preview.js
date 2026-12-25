@@ -10,7 +10,7 @@ for(const [name,data] of [
   ['working'],['network',{down:35.4*1048576,up:2.4*1048576,trend:Array(42).fill(1)}],['clock',true],
   ['codex',{windows:[{label:'WEEK',pct:95,reset:+new Date(2026,11,19,15,5)}]}],
   ['agy',{windows:[{label:'5H',pct:64}],secondary:[{pct:78}],at:now}],
-  ['weather',{city:'大连',code:0,temp:3,rain:10,high:6,low:-2}],['approval'],['done'],['error']
+  ['weather',{city:'北京',code:0,temp:3,rain:10,high:6,low:-2}],['approval'],['done'],['error']
 ]){
   const page={id:data?name:'hero',data},s={kind:name,headline:defaults.labels[name]};
   const m=instrument(page,s,defaults,now),k=m.ink;

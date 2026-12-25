@@ -1,2 +1,2 @@
 #pragma once
-#define TINYSCREEN_VERSION "4.7.0"
+#define TINYSCREEN_VERSION "5.3.1"

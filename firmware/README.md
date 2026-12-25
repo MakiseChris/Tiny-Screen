@@ -31,7 +31,7 @@ python -m esptool --chip esp8266 --port COM7 --baud 460800 write_flash --flash_s
 
 ## 编译和烧录
 
-准备 Node.js 22+、Python 3.12 和 PlatformIO Core，确保 `pio` 在 PATH 中。普通编译已包含字模。
+准备 Node.js 22+、Python 3.12 和 PlatformIO Core，确保 `pio` 在 PATH 中。仓库附带完整字模，构建命令会分离出独立的中文字库。
 
 ```sh
 python -m pip install platformio==6.2.0
@@ -41,7 +41,7 @@ npm run test:release
 npm start
 ```
 
-构建脚本只从 `firmware/.pio/build/mg01/firmware.bin` 读取通用镜像，校验版本、字模、大小和 eboot CRC 后放入本地烧录页。用电脑上的 Chrome 或 Edge 打开[本机安装页](http://127.0.0.1:8765/flash/)，选设备的 CH340 串口并保持供电。通用镜像单段写入偏移 0x0。没有镜像时手机看板仍可使用。
+构建脚本只从 `firmware/.pio/build/mg01/firmware.bin` 读取通用镜像，校验版本、字模、大小和 eboot CRC 后放入本地烧录页。用电脑上的 Chrome 或 Edge 打开[本机安装页](http://127.0.0.1:8765/flash/)，选设备的 CH340 串口并保持供电。首次安装或从 4.x 升级时，网页将程序 `TinyScreen-MG01.bin` 写入 `0x0`，将 `TinyScreen-CJK.bin` 写入 `0x140000`。请勿只刷程序。重启后可在 115200 波特的串口中确认 `MG01-CJK-v1: verified`。没有镜像时手机看板仍可使用。
 
 ## 已烧录设备配网
 
@@ -60,7 +60,13 @@ npm run pairing:init
 pio run -d firmware -e mg01_private
 ```
 
-首次生成会创建 `firmware/private/control.key` 和 `control.h`，已有文件时明确拒绝覆盖。妥善保管两者。首次用 USB 将 `firmware/.pio/build/mg01_private/firmware.bin` 写到 0x0，可执行 `pio run -d firmware -e mg01_private -t upload --upload-port COM7`，先换成实际串口。**不要复制到 public、提交、分享或用于公共安装包。**
+首次生成会创建 `firmware/private/control.key` 和 `control.h`，已有文件时明确拒绝覆盖。妥善保管两者。首次安装先执行 `npm run firmware:build` 生成字库。按实际端口替换 COM7，使用 USB 写入两个文件。
+
+```sh
+python -m esptool --chip esp8266 --port COM7 --baud 460800 write_flash --flash_size keep 0x0 firmware/.pio/build/mg01_private/firmware.bin 0x140000 public/flash/TinyScreen-CJK.bin
+```
+
+**不要复制到 public、提交、分享或用于公共安装包。**
 
 源码服务在启动时读取本机密钥，生成后请重启。Windows 安装版可在“网络与固件”导入自己的 control.key。后续用同一对密钥重新编译，在本机[设置页](http://127.0.0.1:8765/settings#wifi)选择对应镜像升级，写入和重启期间保持连接与供电。镜像不得超过 1 MiB。CRC 和配对检查不能证明文件发布者的身份，请只刷可信构建。遗失密钥时请重新配对并通过 USB 重刷。
 

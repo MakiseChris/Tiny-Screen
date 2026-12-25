@@ -28,7 +28,7 @@
   <main>
     <nav><strong>TINYSCREEN</strong><a href="/">打开状态看板</a></nav>
     <h1>MG01 固件安装</h1>
-    <p>ESP8266 · ST7789 · 240 × 240　/　通用固件 v4.7.0</p>
+    <p>ESP8266 · ST7789 · 240 × 240　/　通用固件 v5.3.1</p>
     <img src="./preview.png" width="732" style="height:auto" alt="Pulse 九种仪表和任务画面">
     <section>
       <h2>1　用 USB 数据线连接小屏</h2>
@@ -40,7 +40,8 @@
           <span slot="unsupported">请使用支持串口的桌面版 Chrome 或 Edge。</span>
           <span slot="not-allowed">请在运行服务的电脑上用 localhost 打开此页。</span>
         </esp-web-install-button>
-        <a href="./TinyScreen-MG01.bin" download>下载 .bin 固件</a>
+        <a href="./TinyScreen-MG01.bin" download>程序 0x0</a>
+        <a href="./TinyScreen-CJK.bin" download>中文字库 0x140000</a>
       </div>
     </section>
     <section>
@@ -56,11 +57,12 @@
     </section>
   </main>
   <script>
-    fetch('./TinyScreen-MG01.bin',{method:'HEAD',cache:'no-store'}).then(r=>{
-      if(!r.ok)throw Error();
+    Promise.all(['TinyScreen-MG01.bin','TinyScreen-CJK.bin'].map(name=>
+      fetch('./'+name,{method:'HEAD',cache:'no-store'}))).then(results=>{
+      if(!results.every(r=>r.ok))throw Error();
       document.getElementById('installer').hidden=false;
       document.getElementById('installer').style.display='flex';
-      document.getElementById('imageCheck').textContent='通用版已就绪。旧固件升级后需补填访问码。';
+      document.getElementById('imageCheck').textContent='程序和中文字库已就绪。首次安装或从 4.x 升级，请通过 USB 同时写入两者。';
     }).catch(()=>{document.getElementById('imageCheck').textContent='缺少通用镜像。请安装 PlatformIO 并运行 npm run firmware:build，然后刷新。';});
     async function showAddress() {
       const field=document.getElementById('address');

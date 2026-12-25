@@ -40,8 +40,8 @@ namespace TinyScreen
             Height = Math.Min(Height, SystemParameters.WorkArea.Height);
             poll.Tick += async delegate { if (!refreshing && !powerBusy && !saving) await Refresh(); };
             frames.Tick += async delegate {
-                if (online && !rendering && !debounce.IsEnabled && WindowState != WindowState.Minimized &&
-                    (page == "clock" || page == "network" || DateTime.Now.Second % 10 == 0)) await Preview();
+                if (online && !rendering && !debounce.IsEnabled && IsVisible && WindowState != WindowState.Minimized)
+                    await Preview();
             };
             debounce.Tick += async delegate { debounce.Stop(); await Preview(); };
             clearFeedback.Tick += delegate { clearFeedback.Stop(); Feedback.Text = ""; };
@@ -135,15 +135,17 @@ namespace TinyScreen
         private async void PowerClick(object sender, RoutedEventArgs e)
         {
             if (!Editor.IsEnabled && !powerBusy) { await Refresh(); return; }
-            if (powerBusy || saving || DeviceBusy) return;
-            bool stop = online;
+            bool restart = sender == RestartService;
+            if (powerBusy || saving || DeviceBusy || agentBusy || (restart && !online)) return;
+            bool stop = online && !restart;
             powerBusy = true;
             generation++;
-            Power.IsEnabled = Editor.IsEnabled = false;
-            ServiceText.Text = stop ? "正在停止" : "正在启动";
+            RestartService.IsEnabled = Power.IsEnabled = Editor.IsEnabled = false;
+            ServiceText.Text = restart ? "正在重启" : stop ? "正在停止" : "正在启动";
             try
             {
-                await service.Script("Start-TinyScreen", stop ? "-Stop" : "-Recover",
+                await service.Script("Start-TinyScreen", restart ? "-Restart" : stop ? "-Stop" : "-Recover",
+                    restart ? "重启失败，请检查 %LOCALAPPDATA%\\TinyScreen\\error.log" :
                     stop ? "无法停止服务，请检查进程权限" : "启动失败，请检查 %LOCALAPPDATA%\\TinyScreen\\error.log");
             }
             catch (Exception ex) { Report(ex); }
@@ -171,13 +173,16 @@ namespace TinyScreen
                 PowerIcon.Text = live ? "\uE71A" : "\uE768";
                 Power.Foreground = live ? (Brush)FindResource("Ink") : (Brush)FindResource("Accent");
                 DeviceDot.Fill = state.device != null || state.screenIp != null ? Green : Grey;
-                Connection.Text = state.device != null ? "小屏在线" : state.screenIp != null ? "在线 · 未配对" : "未连接";
+                Connection.Text = state.linkState == "unstable" ? "连接不稳" :
+                    state.linkState == "poll" ? "HTTP 轮询" :
+                    state.device != null ? "小屏在线" : state.screenIp != null ? "在线 · 未配对" : "未连接";
                 Ip.Text = state.device == null ? state.screenIp ?? "—" : state.device.ip;
                 Light.Text = live ? state.brightness + "%" : "—";
                 if (draft == null || reload || (!Changed && !baseline.Matches(next.config)))
                     LoadDraft(next.config);
                 else if (switched) SelectPage(page);
                 RefreshDevice();
+                DisplayStatistics();
                 DisplayAgents();
                 Editor.IsEnabled = true;
                 UpdateButtons();
@@ -190,6 +195,7 @@ namespace TinyScreen
                 PowerText.Text = "重试";
                 PowerIcon.Text = "\uE72C";
                 Power.IsEnabled = true;
+                RestartService.IsEnabled = false;
                 Editor.IsEnabled = false;
                 DeviceDot.Fill = Grey;
                 Connection.Text = "未连接";
@@ -205,15 +211,18 @@ namespace TinyScreen
             Panels.DataContext = draft;
             Themes.Children.Clear();
             var icons = new Dictionary<string, string> {
-                {"pulse","\uE9D9"}, {"retro","\uE7FC"}, {"dots","\uE80A"}, {"terminal","\uE756"}
+                {"pulse","\uE9D9"}, {"pulseLarge","\uE8E8"}, {"pulseMono","\uE8CC"}, {"retro","\uE7FC"},
+                {"retroLarge","\uE8E9"}, {"terminal","\uE756"}
             };
             foreach (var theme in state.clockStyles)
             {
-                var content = new StackPanel { Orientation = Orientation.Horizontal };
+                var content = new StackPanel { Orientation = Orientation.Vertical };
                 if (icons.ContainsKey(theme.id))
                     content.Children.Add(new TextBlock { Text = icons[theme.id], FontFamily = new FontFamily("Segoe MDL2 Assets"),
-                        FontSize = 17, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0,0,8,0) });
-                content.Children.Add(new TextBlock { Text = theme.name.Replace("默认 ", "") });
+                        FontSize = 18, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0,0,0,5) });
+                content.Children.Add(new Viewbox { StretchDirection = StretchDirection.DownOnly,
+                    Child = new TextBlock { Text = theme.name.Replace("默认 ", ""), FontSize = 14 },
+                    HorizontalAlignment = HorizontalAlignment.Center });
                 var button = new RadioButton { Style = (Style)FindResource("Theme"), Content = content,
                     IsChecked = draft.clockStyle == theme.id };
                 AutomationProperties.SetName(button, theme.name);
@@ -252,6 +261,56 @@ namespace TinyScreen
             SelectPage(tab == 2 ? "approval" : "clock");
             UpdateButtons();
             if (tab == 4) CheckAgents("inspect");
+            DisplayStatistics();
+        }
+
+        private void PeriodChanged(object sender, RoutedEventArgs e)
+        {
+            DisplayStatistics();
+        }
+
+        private static string Rate(IEnumerable<UsageDay> rows)
+        {
+            long ms = rows.Sum(r => r.ms);
+            return ms == 0 ? "—" : (1000.0 * rows.Sum(r => r.output) / ms).ToString("N1");
+        }
+
+        private void DisplayStatistics()
+        {
+            if (tab != 5 || state == null) return;
+            var rows = state.statistics ?? new UsageDay[0];
+            var today = DateTime.Today;
+            var period = Week.IsChecked == true ? rows :
+                rows.Where(r => r.day == today.ToString("yyyy-MM-dd")).ToArray();
+            StatsNotice.Text = !online ? "启动服务后可查看本地统计" :
+                state.statistics == null ? "请更新并重启本地服务" :
+                period.Length == 0 ? "所选时段暂无用量，等待应用上报" : "";
+            StatsBody.Visibility = online && state.statistics != null ? Visibility.Visible : Visibility.Collapsed;
+            Summary.ItemsSource = new[] {
+                new { Label="输入 Token", Value=period.Sum(r => r.input).ToString("N0") },
+                new { Label="输出 Token", Value=period.Sum(r => r.output).ToString("N0") },
+                new { Label="平均输出 · tok/s", Value=Rate(period) }
+            };
+            Breakdown.ItemsSource = new[] { "codex", "antigravity" }.Select(id => {
+                var data = period.Where(r => r.agent == id).ToArray();
+                return new {
+                    Name=id == "codex" ? "Codex" : "Antigravity",
+                    Input=data.Length == 0 ? "—" : data.Sum(r => r.input).ToString("N0"),
+                    Output=data.Length == 0 ? "—" : data.Sum(r => r.output).ToString("N0"),
+                    Speed=Rate(data)
+                };
+            }).ToArray();
+            var days = Enumerable.Range(-6,7).Select(i => {
+                var date = today.AddDays(i);
+                var data = rows.Where(r => r.day == date.ToString("yyyy-MM-dd"));
+                return new { Label=i == 0 ? "今天" : date.ToString("MM/dd"),
+                    Input=data.Sum(r => r.input), Output=data.Sum(r => r.output) };
+            }).ToArray();
+            double scale = 86.0 / Math.Max(1, days.Max(d => d.Input + d.Output));
+            Trend.ItemsSource = days.Select(d => new {
+                d.Label, InHeight=d.Input * scale, OutHeight=d.Output * scale,
+                Hint=String.Format("{0}   输入 {1:N0}   输出 {2:N0}",d.Label,d.Input,d.Output)
+            }).ToArray();
         }
 
         private void PreviewSlide(object sender, RoutedEventArgs e)
@@ -270,10 +329,15 @@ namespace TinyScreen
             UpdateButtons();
         }
 
+        private void ToggleWorkPreview(object sender, RoutedEventArgs e)
+        {
+            SelectPage(page == "working" ? "clock" : "working");
+        }
+
         private void StepPreview(object sender, RoutedEventArgs e)
         {
             if (draft == null) return;
-            var ids = tab == 2 ? draft.labels.Keys.ToList() : draft.pages.Select(p => p.id).ToList();
+            var ids = tab == 2 ? draft.labels.Keys.ToList() : draft.pages.Select(p => p.id).Concat(draft.labels.Keys).ToList();
             int index = ids.IndexOf(page) + Int32.Parse((string)((Button)sender).Tag);
             SelectPage(ids[(index + ids.Count) % ids.Count]);
         }
@@ -281,7 +345,8 @@ namespace TinyScreen
         private void SelectPage(string id)
         {
             page = id;
-            Caption.Text = Settings.Names[id];
+            WorkPreview.Content = id == "working" ? "预览时钟" : "预览工作页";
+            frames.Interval = TimeSpan.FromMilliseconds(draft.labels.ContainsKey(id) ? 160 : id == "clock" ? 250 : 1000);
             SchedulePreview();
         }
 
@@ -311,6 +376,11 @@ namespace TinyScreen
                     bitmap.EndInit();
                 }
                 Screen.Source = bitmap;
+                bool available;
+                bool demo = page == "working" || (!draft.labels.ContainsKey(page) && page != "clock" && page != "quiet" &&
+                    (state.sources == null || !state.sources.TryGetValue(page, out available) || !available ||
+                    (page == "weather" && draft.city != state.config.city)));
+                Caption.Text = Settings.Names[page] + (demo ? " · 示例" : "");
             }
             catch (Exception) { /* Keep the last valid frame during partial edits or a service transition. */ }
             finally { rendering = false; }
@@ -339,10 +409,12 @@ namespace TinyScreen
             bool deviceTab = tab == 3;
             bool agentsTab = tab == 4;
             DetectAgents.Visibility = agentsTab ? Visibility.Visible : Visibility.Collapsed;
-            Reset.Visibility = Save.Visibility = agentsTab ? Visibility.Collapsed : Visibility.Visible;
+            Reset.Visibility = Save.Visibility = agentsTab || tab == 5 ? Visibility.Collapsed : Visibility.Visible;
+            StatsNote.Visibility = tab == 5 ? Visibility.Visible : Visibility.Collapsed;
             DetectAgents.IsEnabled = AgentsPanel.IsEnabled = !agentBusy;
             DetectAgents.Content = agentBusy ? "检测中…" : "重新检测";
             Power.IsEnabled = !powerBusy && !saving && !DeviceBusy && !agentBusy;
+            RestartService.IsEnabled = online && Editor.IsEnabled && Power.IsEnabled;
             Reset.Content = deviceTab ? "撤销修改" : "恢复默认值";
             Save.Content = deviceTab ? "保存到小屏" : "保存设置";
             Reset.IsEnabled = !saving && (!deviceTab || networkDirty);

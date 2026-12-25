@@ -19,7 +19,7 @@ aside{position:sticky;top:24px;align-self:start}
 .sample{margin-bottom:20px}
 .stage{display:grid;place-items:center;height:336px;background:radial-gradient(#cfd3e4 .85px,transparent 1px) 0 0/14px 14px,#e9ebf6}
 .frame{padding:11px;background:#16171d;border:2px solid #3d3f47;border-radius:26px;box-shadow:0 14px 23px -9px #090c2f65,0 4px 0 #101115}
-img{display:block;border-radius:13px;background:#0a1020;color:#fff}
+img{display:block;background:#000;color:#fff;image-rendering:pixelated}
 .caption,.info,footer,.field,.nethead{justify-content:space-between}
 .caption{margin:13px 20px 2px}
 .caption button{font:24px/1 sans-serif;padding:4px 11px}
@@ -88,6 +88,8 @@ output{font-weight:600;text-align:right;width:45px}
 #otaName{overflow-wrap:anywhere;margin-top:8px}
 #wifi>.card{padding:18px;margin:14px 0}
 #otaResult:empty,#otaName:empty{display:none}
+.themeHeader{display:flex;align-items:center;justify-content:space-between;margin:22px 0 6px}
+.themeHeader h2{margin:0}
 .stylePicker{display:flex;flex-wrap:wrap;gap:8px;padding:14px 16px}
 .styleOption{border:1px solid var(--stroke);background:#fbfcfe;color:var(--ink);font-weight:500;padding:8px 14px;border-radius:10px}
 .styleOption[aria-pressed=true]{background:var(--tint);border-color:#9e97f0;color:var(--blue);font-weight:600}

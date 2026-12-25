@@ -2,7 +2,7 @@
 const $=id=>document.getElementById(id);
 const names={clock:'时钟',codex:'Codex 额度',agy:'Antigravity 额度',weather:'天气',network:'电脑网速',quiet:'静默页',
   approval:'等待审批',choice:'等待选择',input:'等待回复',stale:'长时间无更新',working:'工作中',done:'已完成',error:'运行异常'};
-const notes={clock:'时间、日期与星期',codex:'订阅剩余与重置时间',network:'上下行速度与下载趋势',quiet:'All quiet.'};
+const notes={clock:'时间、日期与星期',codex:'订阅剩余与重置时间',network:'上下行速度与下载趋势',quiet:'按主题显示黑屏或休眠状态'};
 const icons={
   clock:'<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>',
   codex:'<rect x="3" y="4" width="18" height="16" rx="4"/><path d="m7 9 3 3-3 3m6 0h4"/>',
@@ -66,13 +66,15 @@ function moveButtons(parent,list,i,redraw) {
 }
 function choices() {
   if(tab==='display') return Object.keys(names).filter(k=>Object.hasOwn(draft.labels,k)).map(id=>({id,title:names[id]}));
-  return draft.pages.map(({id})=>({id,title:names[id]}));
+  return [...draft.pages.map(p=>p.id),...Object.keys(draft.labels)].map(id=>({id,title:names[id]}));
 }
 function select(id) {
   page=id;
+  $('workPreview').textContent=id==='working'?'预览时钟':'预览工作页';
   const items=choices();
   const i=items.findIndex(o=>o.id===id);
-  $('title').textContent=items[i]?.title||names[id];
+  const demo=id==='working'||(!draft.labels[id]&&(!state.sources[id]||(id==='weather'&&draft.city!==state.config.city)));
+  $('title').textContent=(items[i]?.title||names[id])+(demo?' · 示例':'');
   $('dots').replaceChildren();
   items.forEach((_,j)=>node('i',$('dots'),i===j?'active':''));
   document.querySelectorAll('.row').forEach(el=>el.classList.toggle('current',el.dataset.page===page));
@@ -86,8 +88,11 @@ function next(offset) {
 }
 $('next').onclick=()=>next(1);
 $('back').onclick=()=>next(-1);
+$('workPreview').onclick=()=>select(page==='working'?'clock':'working');
+let pendingFrame=false;
 async function preview() {
   if (!draft || document.hidden) return;
+  pendingFrame=true;
   const current=++sequence;
   try {
     const blob=await api('preview',{page,config:draft});
@@ -95,6 +100,7 @@ async function preview() {
     URL.revokeObjectURL($('preview').src);
     $('preview').src=URL.createObjectURL(blob);
   } catch { /* Keep the last valid frame while a field is being edited. */ }
+  finally { if(current===sequence)pendingFrame=false; }
 }
 function notesUpdate() {
   const styleName=(state.clockStyles||[]).find(s=>s.id===(draft.clockStyle||'pulse'))?.name;
@@ -141,7 +147,7 @@ function clockStylePicker() {
       draft.clockStyle=item.id;
       for(const option of parent.children) option.setAttribute('aria-pressed',String(option===b));
       notesUpdate();
-      select('clock');
+      select(page);
     });
     b.className='styleOption';
     b.setAttribute('aria-pressed',String(item.id===draft.clockStyle));
@@ -286,9 +292,11 @@ async function refresh() {
     $('ip').textContent=device?.ip||'—';
     $('light').textContent=state.brightness+'%';
     $('connection').classList.toggle('live',!!device);
-    $('connection').textContent=device?'小屏在线':'小屏未连接';
+    $('connection').textContent=device?'小屏在线':state.linkState==='unstable'?'连接不稳':
+      state.linkState==='poll'?'HTTP 轮询':state.screenIp?'在线 · 未配对':'小屏未连接';
     $('networks').hidden=!device;
-    $('deviceNotice').textContent=device?'':'请等待小屏连接本机服务。离线时可通过屏幕上的热点配网。';
+    $('deviceNotice').textContent=device?'':state.linkState==='poll'?'小屏正在轮询，等待推送恢复。':
+      state.linkState==='unstable'?'小屏上报中断，正在检查连接。':'请等待小屏连接本机服务。';
     $('addresses').replaceChildren('本机服务地址  ');
     node('b',$('addresses'),'',addresses[0]||'暂未检测到');
     if(!draft) {
@@ -311,5 +319,12 @@ async function refresh() {
   }
 }
 refresh();
-setInterval(refresh,6000);
-setInterval(()=>{if(['clock','network'].includes(page) || Date.now()%10000<1000) preview();},1000);
+setInterval(refresh,3000);
+let lastPreview=0;
+setInterval(()=>{
+  const period=draft?.labels[page]?160:page==='clock'?250:1000;
+  if(!document.hidden && !pendingFrame && Date.now()-lastPreview>=period){
+    lastPreview=Date.now();
+    preview();
+  }
+},80);

@@ -10,6 +10,21 @@ const {Transcripts, checkpoint, restore} = require('../lib/recovery');
 const base = { agent:'codex', sessionId:'A', turnId:'one', state:'working', reason:'', task:'run' };
 const options = { doneMs:10000, rotateMs:5000, staleMs:300000 };
 
+test('done lasts three seconds alone or one pulse with another task', () => {
+  for (const multi of [false,true]) {
+    const sessions = new Sessions({doneMs:3000});
+    sessions.apply(base,100);
+    if (multi) sessions.apply({...base,sessionId:'B'},200);
+    sessions.apply({...base,state:'your_turn',reason:'done'},1000);
+    sessions.select(1000);
+    const end = multi ? 2880 : 4000;
+    sessions.select(end-1);
+    assert.equal(sessions.visible.reason,'done');
+    sessions.select(end);
+    assert.equal(sessions.visible.state,multi ? 'working' : 'idle');
+  }
+});
+
 test('desktop suggestion turns stay hidden after restart, late callbacks and coexisting real turns',()=>{
   const task='This is an app-generated request for a sugg…';
   const sessions=new Sessions({...options,records:[{key:'codex/B',agent:'codex',task,turn:'ghost',
@@ -122,7 +137,7 @@ test('restart restores active sessions, follows partial log records and ignores 
   s.select(now);
   assert.equal(s.visible.state,'working');
   checkpoint(file,s);
-  const resumed = new Sessions({...options,records:restore(file)});
+  const resumed = new Sessions({...options,...restore(file)});
   const follow = new Transcripts(resumed,home);
   follow.watch(log,'codex',id);
   const stop = row('task_complete',2000);
